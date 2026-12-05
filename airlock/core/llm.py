@@ -1,7 +1,7 @@
 """Typed model calls.
 
-Every call returns a validated Pydantic object or raises. The model is forced to answer
-through a single tool whose input schema is the Pydantic schema. A validation failure gets
+Every call returns a validated Pydantic object or raises. The model answers
+through a single tool (forced where the model allows it, otherwise instructed) whose input schema is the Pydantic schema. A validation failure gets
 one repair attempt with the error shown to the model. Transient API errors back off and
 retry, then fall back to a second model; the fallback must pass the same validator.
 Spend is reserved before each attempt and settled with the real token counts.
@@ -40,6 +40,12 @@ class Backend(Protocol):
     def call(self, *, model: str, system: str, messages: list[dict], tool: dict, max_tokens: int) -> RawReply: ...
 
 
+AUTO_NOTE = "\n\nAnswer only by calling the `answer` tool, exactly once, with no other text."
+
+# Models that reject a forced tool_choice; learned at runtime from the API's own 400 reply.
+_NO_FORCED: set[str] = set()
+
+
 class AnthropicBackend:
     def __init__(self) -> None:
         import anthropic
@@ -49,18 +55,24 @@ class AnthropicBackend:
 
     def call(self, *, model, system, messages, tool, max_tokens) -> RawReply:
         a = self._anthropic
+        forced = model not in _NO_FORCED
+        kw: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens, "tools": [tool]}
+        if forced:
+            kw.update(system=system, tool_choice={"type": "tool", "name": tool["name"]})
+        else:
+            kw.update(system=system + AUTO_NOTE, tool_choice={"type": "auto"})
         try:
-            r = self._client.messages.create(
-                model=model, system=system, messages=messages, max_tokens=max_tokens,
-                tools=[tool], tool_choice={"type": "tool", "name": tool["name"]},
-            )
+            r = self._client.messages.create(**kw)
         except (a.RateLimitError, a.APIConnectionError, a.APITimeoutError, a.InternalServerError) as e:
             raise Transient(str(e)) from e
         except a.APIStatusError as e:
             if e.status_code in (429, 500, 502, 503, 529):
                 raise Transient(str(e)) from e
+            if forced and e.status_code == 400 and "tool_choice" in str(e):
+                _NO_FORCED.add(model)
+                return self.call(model=model, system=system, messages=messages, tool=tool, max_tokens=max_tokens)
             raise LLMError(str(e)) from e
-        block = next((b for b in r.content if getattr(b, "type", None) == "tool_use"), None)
+        block = next((b for b in r.content if getattr(b, "type", None) == "tool_use" and b.name == tool["name"]), None)
         return RawReply(block.input if block else None, r.usage.input_tokens, r.usage.output_tokens)
 
 
@@ -87,6 +99,11 @@ def structured(
             res = budget.reserve(_cost(model, est_input_tokens, max_tokens))
             try:
                 raw = be.call(model=model, system=system, messages=messages, tool=tool, max_tokens=max_tokens)
+            except LLMError as e:
+                budget.settle(res, 0.0)
+                last = e
+                if trace: trace.emit("llm.error", {"purpose": purpose, "model": model, "error": str(e)[:300]})
+                break
             except Transient as e:
                 budget.settle(res, 0.0)
                 last = e
