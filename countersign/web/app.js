@@ -102,7 +102,10 @@ function renderIntent(intent, r) {
       const [rt] = String(v.ref).split(".");
       return `<code>${esc(c.col)}</code> points to a <code>${esc(rt)}</code> row where ${(v.where || []).map((x) => one(x, rt)).join(" and ")}`;
     }
-    const val = v === null || v === undefined ? "" : Array.isArray(v) ? list(v, c.col === "id" ? table : "values") : `<code>${esc(v)}</code>`;
+    const isId = (x) => /^[0-9a-f-]{36}$/i.test(String(x));
+    const val = v === null || v === undefined ? "" : Array.isArray(v)
+      ? (v.length <= 6 && !v.some(isId) ? v.map((x) => `<code>${esc(x)}</code>`).join(", ") : list(v, c.col === "id" ? table : "values"))
+      : `<code>${esc(v)}</code>`;
     return `<code>${esc(c.col)}</code> ${OPS[c.op] || esc(c.op)} ${val}`;
   };
   const cond = (w, table) => w.length ? w.map((c) => one(c, table)).join("<br>") : "<em>any row</em>";
