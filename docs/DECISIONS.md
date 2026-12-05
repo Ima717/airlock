@@ -21,3 +21,7 @@
 - 04:05 Idea not yet confirmed by the team; nothing idea-specific built until it is.
 - 04:27 TEAM CHOICE: Airlock. Imron: "we will go with the best idea that got the high score. I approve it." All three confirmed students over 18.
 - 04:27 Key handling: Imron approved creating API keys. Claude may create keys/tokens in the consoles but does not type or paste keys, tokens or passwords into any field or store them in files; Imron pastes them into GitHub/Fly secrets himself, where he can edit them later. Reason: safety rule on credentials; the secrets stores are the "somewhere to edit them" he asked for.
+- 04:45 Repo Ima717/airlock created public; skeleton pushed (CI: tests on Postgres 16 + gitleaks secret scan).
+- 04:45 Anthropic: dedicated workspace zyrelyx-airlock with a $25/month spend limit; the live key is scoped to it (30-day expiry, covers judging to 13 Dec). Reason: a hard ceiling that cannot touch the team's other projects.
+- 04:45 Supabase: free org "Zyrelyx Airlock", project airlock in Frankfurt, Data API off. Reason: we connect over Postgres directly; no public REST surface to secure.
+- 04:45 Hosting: Fly.io "Deploy from GitHub" (Fly's GitHub App, repo-scoped) instead of a Fly token in GitHub Actions. Reason: no deploy token to handle; secrets live only in Fly.

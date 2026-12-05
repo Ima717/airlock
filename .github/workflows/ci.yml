@@ -2,6 +2,10 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -32,3 +36,39 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  deploy:
+    # Deploys only from main, only after tests and the secret scan pass.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [test, secret-scan]
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      APP: airlock-zyrelyx
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip when the deploy token is not configured yet
+        id: gate
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then echo "FLY_API_TOKEN not set; skipping deploy"; echo "go=false" >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: steps.gate.outputs.go == 'true'
+      - name: Create the app on first deploy
+        if: steps.gate.outputs.go == 'true'
+        run: flyctl status --app "$APP" >/dev/null 2>&1 || flyctl apps create "$APP" --org personal
+      - name: Sync runtime secrets from GitHub (values never echoed)
+        if: steps.gate.outputs.go == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          printf 'ANTHROPIC_API_KEY=%s\nDATABASE_URL=%s\n' "$ANTHROPIC_API_KEY" "$DATABASE_URL" | flyctl secrets import --stage --app "$APP"
+      - name: Deploy
+        if: steps.gate.outputs.go == 'true'
+        run: flyctl deploy --remote-only --app "$APP" --ha=false
+      - name: Smoke test the live health check
+        if: steps.gate.outputs.go == 'true'
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS "https://$APP.fly.dev/healthz"; then exit 0; fi; sleep 6
+          done
+          echo "health check did not pass"; exit 1
