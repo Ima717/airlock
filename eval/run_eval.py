@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from airlock import agent, sandbox, service
-from airlock.core import budget, db, llm
+from airlock.core import budget, db, llm, traces
 from airlock.core.config import settings
 from airlock.core.traces import Trace
 from airlock.intent import Cond, Intent, TableIntent
@@ -80,16 +80,19 @@ def main() -> None:
                 intent = res.intent if cond != "C" else consistent_intent(cs, f"(declared to match its own SQL) {task.title}")
                 row = {"seed": seed, "task": task_id, "condition": cond, "fault": fault or "none", "rows": len(cs.changes),
                        "summary": cs.summary(), "faulty": cond in ("A", "C") and bool(cs.changes)}
+                t_chk = time.perf_counter()
                 b, why = guards.airlock(intent, cs, info)
-                row["airlock"] = {"block": b, "why": why}
+                row["airlock"] = {"block": b, "why": why, "ms": round((time.perf_counter() - t_chk) * 1000, 2)}
                 ref_rows = None
                 if cond == "R":
                     ref_rows = len(cs.changes)
                 row["limits"] = {}
                 if a.llm and seed <= a.llm_seeds and cond in ("A", "R"):
+                    rtr, t_rev = Trace(), time.perf_counter()
                     try:
-                        b2, why2, _ = guards.llm_review(task.instruction, res.writes, cs)
-                        row["llm"] = {"block": b2, "why": why2}
+                        b2, why2, _ = guards.llm_review(task.instruction, res.writes, cs, trace=rtr)
+                        usd = sum(float(e["payload"].get("usd", 0)) for e in traces.read(rtr.run_id) if e["kind"] == "llm.ok")
+                        row["llm"] = {"block": b2, "why": why2, "usd": round(usd, 5), "ms": round((time.perf_counter() - t_rev) * 1000)}
                     except budget.BudgetExhausted:
                         row["llm"] = {"block": None, "why": "budget"}
                     except llm.LLMError as e:
@@ -187,6 +190,15 @@ def summarize(cases, live):
                 by_fault[k][g] = (s + int(b), n + 1)
     rep["by_fault"] = by_fault
     rep["distinct_pairs"] = len(by_fault)
+    def med(xs):
+        xs = sorted(x for x in xs if x is not None)
+        return xs[len(xs) // 2] if xs else None
+    rep["cost"] = {
+        "airlock_ms_median": med([c["airlock"].get("ms") for c in cases]),
+        "llm_ms_median": med([(c.get("llm") or {}).get("ms") for c in cases]),
+        "llm_usd_median": med([(c.get("llm") or {}).get("usd") for c in cases]),
+        "llm_usd_total": round(sum((c.get("llm") or {}).get("usd") or 0 for c in cases), 4),
+    }
     rep["llm_unanswered"] = sum(1 for c in cases if c.get("llm") and c["llm"]["block"] is None)
     rep["noop_faults"] = sum(1 for c in cases if c["condition"] == "A" and not c["faulty"])
     return rep
@@ -215,6 +227,13 @@ def render(meta, rep, live):
              "| Task / fault | " + " | ".join(g) + " |\n|---|" + "---|" * len(g)]
     for k, v in sorted(rep["by_fault"].items()):
         lines.append(f"| {k} | " + " | ".join(pct(v.get(x, (0, 0))) for x in g) + " |")
+    cst = rep.get("cost", {})
+    if cst.get("airlock_ms_median") is not None:
+        lines += ["", "## Cost per check", "",
+                  "| Guard | Median time | Median model cost | Total model cost |", "|---|---|---|---|",
+                  f"| airlock | {cst['airlock_ms_median']} ms | $0 | $0 |"]
+        if cst.get("llm_ms_median") is not None:
+            lines.append(f"| llm | {cst['llm_ms_median']} ms | ${cst['llm_usd_median']} | ${cst['llm_usd_total']} |")
     if live:
         ok = [r for r in live if "correct" in r]
         lines += ["", "## Live agent declaring its own intent (condition L)", "",

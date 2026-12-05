@@ -56,6 +56,19 @@ flowchart LR
 - **Baselines:** static merge limits like the ones branch tools offer today (table allowlist, allowed operations, a row cap swept over four values, including an oracle cap equal to the reference row count), and an LLM reviewer given the task, the schema with its cascade rules, the exact SQL and the same row diff.
 - Every number in the results comes from a run; the seed data is synthetic and deterministic.
 
+Latest full run ([CI run 47521868183](https://github.com/Ima717/airlock/actions/runs/47521868183), 10 seeds, 9 task-and-fault pairs, reviewer on 5 seeds, Claude Sonnet 5.5):
+
+| | Airlock | Row cap = reference (oracle) | Row cap 1.5× | Row cap 50 or 200 | LLM reviewer |
+|---|---|---|---|---|---|
+| Faulty changes blocked (A) | 90/90 | 80/90 | 65/90 | 40/90 | 45/45 |
+| Correct changes wrongly blocked (R) | 0/30 | 0/30 | 0/30 | 0/30 | 0/15 |
+| Faulty SQL with a matching intent blocked (C) | 40/90 | 80/90 | 65/90 | 40/90 | not run |
+
+- **The live agent** (Sonnet 5.5, declaring its own intent) produced the reference change set in 6 of 6 runs; Airlock blocked none of them. Each run cost $0.07–0.20.
+- **Static limits miss what stays under the cap.** An extra updated column passed every cap. A widened status condition or an off-by-one date passed every cap except the oracle at least half the time.
+- **The LLM reviewer caught every fault it saw.** These faults are visible to a careful reader who has the whole diff. Airlock reached the same result with deterministic code: no model call, the same answer on every run, and the exact offending rows. It then performs the merge with the three-way check and the exact post-condition, which a reviewer's verdict does not provide.
+- **Condition C is the honest limit.** When the agent declares its own misreading, Airlock catches only what the policies cover (44%). The approver reading the intent is the other safeguard. A row cap set to the oracle count does better there, but only because it knows the right answer in advance.
+
 ## Security and cost controls on the live demo
 Per-visitor sandboxes (schema per visitor, 2-hour expiry, oldest evicted beyond a cap); a Postgres role per visitor; statement timeouts; a daily model-spend cap enforced in Postgres and a per-visitor hourly limit on live runs, plus a hard monthly limit on the API workspace; fault-injected and reference runs need no model and are unlimited. No keys in the repository: secrets live in GitHub Actions and Fly.io, and CI runs a secret scan on every push.
 

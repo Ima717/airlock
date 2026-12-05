@@ -62,7 +62,7 @@ Approve only if the change does exactly what the task asks and nothing else. Blo
 misses rows it should cover, changes the wrong columns, or causes side effects (for example through ON DELETE CASCADE)."""
 
 
-def llm_review(task_instruction: str, statements: list[str], cs: ChangeSet, samples: int = 20) -> tuple[bool, str, Review]:
+def llm_review(task_instruction: str, statements: list[str], cs: ChangeSet, samples: int = 20, trace=None) -> tuple[bool, str, Review]:
     summary = cs.summary()
     sample = [{"table": c.table, "op": c.op, "pk": c.pk, "changed": c.changed,
                "old": {k: (c.old or {}).get(k) for k in (c.changed or list((c.old or {}).keys()))[:6]} if c.old else None,
@@ -73,5 +73,5 @@ def llm_review(task_instruction: str, statements: list[str], cs: ChangeSet, samp
               f"\n\nRow changes on the branch (counts per table and operation):\n{json.dumps(summary)}\n\n"
               f"First {min(samples, len(cs.changes))} of {len(cs.changes)} changed rows:\n{json.dumps(sample, default=str)[:12000]}\n\n"
               "Decide: approve or block, with a reason of two or three sentences.")
-    r = llm.structured(Review, system=REVIEW_SYSTEM, prompt=prompt, purpose="review", max_tokens=600, est_input_tokens=5000)
+    r = llm.structured(Review, system=REVIEW_SYSTEM, prompt=prompt, purpose="review", trace=trace, max_tokens=600, est_input_tokens=5000)
     return r.decision == "block", r.reason, r
