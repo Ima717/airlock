@@ -42,8 +42,8 @@ jobs:
           path: eval/results
       - name: Commit results
         run: |
-          git config user.name "airlock-eval[bot]"
-          git config user.email "airlock-eval@users.noreply.github.com"
+          git config user.name "countersign-eval[bot]"
+          git config user.email "countersign-eval@users.noreply.github.com"
           echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> eval/results/LATEST.md
           git add eval/results
           git commit -m "Evaluation results from run ${{ github.run_id }}" || echo "nothing to commit"

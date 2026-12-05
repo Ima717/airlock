@@ -1,11 +1,11 @@
-# Airlock spec (as built)
+# Countersign spec (as built)
 
 ## Data model (Postgres)
 - `core.*`: spend ledger (reserve/settle against a daily cap), per-IP rate events, append-only traces.
-- `airlock.sessions`: one per visitor (cookie). Sandbox schema `s_<sid>` is that visitor's "production": a synthetic CRM (customers, orders, order_items, invoices) with UUID keys. Every foreign key is `ON DELETE CASCADE`, so a careless delete reaches order items and invoices. The seed is deterministic and labelled synthetic: 77 customers including 9 planted duplicates (letter case or leading spaces in the email), plus traps (two different customers with the same name, a paid order on the 1 June boundary, a stale pending order with an invoice, six unique customers with messy emails including a tab). Sandboxes expire after 2 hours; at most 150 are kept; a janitor runs every 10 minutes.
-- `airlock.tasks`: task, agent kind, status, intent, verdict, explanation, change set, the agent's write statements, readable labels for listed ids, merge result (including any replay under an approved rule), approval mode, source run (for replays).
+- `countersign.sessions`: one per visitor (cookie). Sandbox schema `s_<sid>` is that visitor's "production": a synthetic CRM (customers, orders, order_items, invoices) with UUID keys. Every foreign key is `ON DELETE CASCADE`, so a careless delete reaches order items and invoices. The seed is deterministic and labelled synthetic: 77 customers including 9 planted duplicates (letter case or leading spaces in the email), plus traps (two different customers with the same name, a paid order on the 1 June boundary, a stale pending order with an invoice, six unique customers with messy emails including a tab). Sandboxes expire after 2 hours; at most 150 are kept; a janitor runs every 10 minutes.
+- `countersign.tasks`: task, agent kind, status, intent, verdict, explanation, change set, the agent's write statements, readable labels for listed ids, merge result (including any replay under an approved rule), approval mode, source run (for replays).
 - Per task: a branch schema `s_<sid>_t<n>` and a frozen base `s_<sid>_t<n>_base`, both copied from production in one `REPEATABLE READ` transaction (one snapshot); foreign keys re-added on the copies.
-- `airlock.audit`: append-only.
+- `countersign.audit`: append-only.
 
 ## Agent isolation
 - Every agent statement passes a sqlglot guard: exactly one SELECT, INSERT, UPDATE, DELETE or UNION; no data-modifying statement nested in WITH or a subquery; no SELECT INTO; only the branch's own tables (and CTEs the statement defines), so no catalogs or information_schema; no schema-qualified tables; no `set_config`, `setval`, `pg_*` or other denied functions; no SET or utility commands. Reads are limited to 51 rows inside the database.
@@ -49,8 +49,8 @@
 
 ## Evaluation (public CI, `eval` workflow)
 - Conditions: A (correct intent, faulty SQL), R (reference solutions: false blocks), C (faulty SQL with an intent that matches it: the honest limit), L (the live agent declaring its own intent, compared with the reference change set).
-- Guards: Airlock; static limits (table and operation allowlist plus a row cap at exact, 1.5×, 50 and 200); an LLM reviewer given the task, the schema with cascade rules, the SQL and the row diff; Airlock and the reviewer combined.
-- Recorded per check: Airlock's time; the reviewer's time and model cost. Live runs log the declared intent and how many conditions are readable rules versus id lists.
+- Guards: Countersign; static limits (table and operation allowlist plus a row cap at exact, 1.5×, 50 and 200); an LLM reviewer given the task, the schema with cascade rules, the SQL and the row diff; Countersign and the reviewer combined.
+- Recorded per check: Countersign's time; the reviewer's time and model cost. Live runs log the declared intent and how many conditions are readable rules versus id lists.
 - Condition D (no model calls): production drifts while approval waits (a row in the change set edited, a new matching row, a row leaving the rule); row-bound approval versus approving the rule, judged against the correct change on the drifted data.
 - Reference intents are rules from the task text; only the duplicate-to-original map is data.
 - Output: JSON and a Markdown table committed by the workflow run, with the run link.
@@ -59,7 +59,7 @@
 Task tabs, then run buttons (live, fault-injected, reference). Three panels: Declared (intent card and the agent's steps), Checks (verdict, each check, explanation, approve or reject), Observed (the change set by table, offending rows highlighted). Two buttons change production while approval waits; "Replay on current production"; "Reset my sandbox".
 
 ## Command line
-`python -m airlock.cli branch | check | merge | drop` on any Postgres schema whose tables have primary keys and no user triggers; identity and stored generated columns and foreign keys into other schemas are handled; policies from a JSON file.
+`python -m countersign.cli branch | check | merge | drop` on any Postgres schema whose tables have primary keys and no user triggers; identity and stored generated columns and foreign keys into other schemas are handled; policies from a JSON file.
 
 ## Stretch (cut first)
 MCP server exposing the tools.

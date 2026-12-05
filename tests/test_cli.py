@@ -1,9 +1,9 @@
 """The command line on a plain Postgres schema: branch, change, check, merge."""
 import json
 
-from airlock import cli, sandbox
-from airlock.core import db
-from airlock.core.config import settings
+from countersign import cli, sandbox
+from countersign.core import db
+from countersign.core.config import settings
 
 
 def test_branch_check_merge_on_any_schema(sid, tmp_path, capsys):
@@ -35,12 +35,12 @@ def test_branch_check_merge_on_any_schema(sid, tmp_path, capsys):
 
 def test_tables_with_triggers_are_refused(sid):
     import pytest
-    from airlock import diff
-    from airlock.schema_info import inspect
+    from countersign import diff
+    from countersign.schema_info import inspect
     prod = sandbox.prod_schema(sid)
     with db.tx() as conn:
-        conn.execute("create or replace function public.airlock_test_touch() returns trigger language plpgsql as $$ begin return new; end $$")
-        conn.execute(f"create trigger touch before update on {prod}.orders for each row execute function public.airlock_test_touch()")
+        conn.execute("create or replace function public.countersign_test_touch() returns trigger language plpgsql as $$ begin return new; end $$")
+        conn.execute(f"create trigger touch before update on {prod}.orders for each row execute function public.countersign_test_touch()")
         info = inspect(conn, prod)
         with pytest.raises(ValueError, match="triggers"):
             diff.compute(conn, info, prod, prod)
@@ -48,7 +48,7 @@ def test_tables_with_triggers_are_refused(sid):
 
 
 def test_branch_handles_identity_generated_columns_and_foreign_schemas(tmp_path):
-    from airlock import cli
+    from countersign import cli
     with db.tx() as conn:
         conn.execute("drop schema if exists cli_ext cascade; drop schema if exists cli_app cascade; "
                      "drop schema if exists cli_fix cascade; drop schema if exists cli_fix_base cascade")

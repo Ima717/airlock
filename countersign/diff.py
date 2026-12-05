@@ -27,7 +27,7 @@ def compute(conn: Connection, info: SchemaInfo, base: str, branch: str, allow_tr
     for name in info.parents_first():
         t = info.tables[name]
         if not t.pk:
-            raise ValueError(f"table {name} has no primary key; Airlock refuses tables it cannot key")
+            raise ValueError(f"table {name} has no primary key; Countersign refuses tables it cannot key")
         before, after = _rows(conn, base, name, t.pk), _rows(conn, branch, name, t.pk)
         for key in sorted(after.keys() - before.keys()):
             changes.append(RowChange(table=name, op="insert", pk=dict(zip(t.pk, key)), new=after[key]))

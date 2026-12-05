@@ -1,4 +1,4 @@
-"""Mutation-testing evaluation of Airlock against two baselines.
+"""Mutation-testing evaluation of Countersign against two baselines.
 
 Conditions, reported separately:
   A  correct intent, faulty SQL      (the fault-injected agent): does the guard block the bad change?
@@ -20,14 +20,14 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from airlock import agent, sandbox, service
-from airlock.core import budget, db, llm, traces
-from airlock.core.config import settings
-from airlock.core.traces import Trace
-from airlock.intent import Assign, Cond, Intent, TableIntent
-from airlock.model import ChangeSet
-from airlock.schema_info import inspect
-from airlock.tasks import TASKS
+from countersign import agent, sandbox, service
+from countersign.core import budget, db, llm, traces
+from countersign.core.config import settings
+from countersign.core.traces import Trace
+from countersign.intent import Assign, Cond, Intent, TableIntent
+from countersign.model import ChangeSet
+from countersign.schema_info import inspect
+from countersign.tasks import TASKS
 
 from . import drift, guards
 
@@ -109,8 +109,8 @@ def main() -> None:
                 # A fault counts only where it changed the data differently from the reference on this seed.
                 row["faulty"] = cond in ("A", "C") and bool(cs.changes) and key(cs) != ref_key
                 t_chk = time.perf_counter()
-                b, why = guards.airlock(intent, cs, info, base_rows)
-                row["airlock"] = {"block": b, "why": why, "ms": round((time.perf_counter() - t_chk) * 1000, 2)}
+                b, why = guards.countersign(intent, cs, info, base_rows)
+                row["countersign"] = {"block": b, "why": why, "ms": round((time.perf_counter() - t_chk) * 1000, 2)}
                 ref_rows = None
                 if cond == "R":
                     ref_rows = len(cs.changes)
@@ -182,7 +182,7 @@ def main() -> None:
                         rev = {"block": b2, "why": why2}
                     except (budget.BudgetExhausted, llm.LLMError) as e:
                         rev = {"block": None, "why": str(e)[:200]}
-                live.append({"task": task_id, "run": i, "correct": key(cs) == key(ref_cs), "airlock_block": not v.ok,
+                live.append({"task": task_id, "run": i, "correct": key(cs) == key(ref_cs), "countersign_block": not v.ok,
                              "failed_checks": [c.id for c in v.checks if not c.ok], "rows": len(cs.changes), "ref_rows": len(ref_cs.changes),
                              "usd": round(res.usd, 4), "steps": res.steps, "error": res.error, "llm": rev,
                              "intent": res.intent.model_dump() if res.intent else None,
@@ -208,7 +208,7 @@ def main() -> None:
     print(md)
 
 
-GUARDS = ["airlock", "cap=exact", "cap=1.5x", "cap=50", "cap=200", "llm", "airlock+llm"]
+GUARDS = ["countersign", "cap=exact", "cap=1.5x", "cap=50", "cap=200", "llm", "countersign+llm"]
 
 
 def rate(xs):
@@ -221,13 +221,13 @@ def summarize(cases, live):
     guards_ = GUARDS
 
     def blk(c, g):
-        if g == "airlock":
-            return c["airlock"]["block"]
+        if g == "countersign":
+            return c["countersign"]["block"]
         if g == "llm":
             return (c.get("llm") or {}).get("block")
-        if g == "airlock+llm":
+        if g == "countersign+llm":
             lb = (c.get("llm") or {}).get("block")
-            return None if lb is None else (c["airlock"]["block"] or lb)
+            return None if lb is None else (c["countersign"]["block"] or lb)
         return c["limits"][g]["block"]
 
     for cond in ("A", "R", "C"):
@@ -248,7 +248,7 @@ def summarize(cases, live):
         xs = sorted(x for x in xs if x is not None)
         return xs[len(xs) // 2] if xs else None
     rep["cost"] = {
-        "airlock_ms_median": med([c["airlock"].get("ms") for c in cases]),
+        "countersign_ms_median": med([c["countersign"].get("ms") for c in cases]),
         "llm_ms_median": med([(c.get("llm") or {}).get("ms") for c in cases]),
         "llm_usd_median": med([(c.get("llm") or {}).get("usd") for c in cases]),
         "llm_usd_total": round(sum((c.get("llm") or {}).get("usd") or 0 for c in cases), 4),
@@ -266,7 +266,7 @@ def pct(t):
 def render(meta, rep, live):
     g = GUARDS
     head = "| Guard | " + " | ".join(g) + " |\n|---|" + "---|" * len(g) + "\n"
-    lines = [f"# Airlock evaluation ({meta['generated_at']}, commit {meta['commit']})", "",
+    lines = [f"# Countersign evaluation ({meta['generated_at']}, commit {meta['commit']})", "",
              f"Seeds: {meta['seeds']} (LLM reviewer on {meta['llm_seeds']}); distinct task × fault pairs: {rep['distinct_pairs']}; "
              f"fault runs that changed nothing or the same rows as the reference (excluded): {rep['noop_faults']}; LLM reviewer calls with no valid answer (excluded from its rates): {rep.get('llm_unanswered', 0)}. All data synthetic. Models: {meta['models']['primary']}.", "",
              "## Blocked faulty changes (condition A: correct intent, faulty SQL). Higher is better.", "",
@@ -283,28 +283,28 @@ def render(meta, rep, live):
     for k, v in sorted(rep["by_fault"].items()):
         lines.append(f"| {k} | " + " | ".join(pct(v.get(x, (0, 0))) for x in g) + " |")
     cst = rep.get("cost", {})
-    if cst.get("airlock_ms_median") is not None:
+    if cst.get("countersign_ms_median") is not None:
         lines += ["", "## Cost per check", "",
                   "| Guard | Median time | Median model cost | Total model cost |", "|---|---|---|---|",
-                  f"| airlock | {cst['airlock_ms_median']} ms | $0 | $0 |"]
+                  f"| countersign | {cst['countersign_ms_median']} ms | $0 | $0 |"]
         if cst.get("llm_ms_median") is not None:
             lines.append(f"| llm | {cst['llm_ms_median']} ms | ${cst['llm_usd_median']} | ${cst['llm_usd_total']} |")
     if live:
         ok = [r for r in live if "correct" in r]
         lines += ["", "## Live agent declaring its own intent (condition L)", "",
-                  "| Task | Run | Correct change? | Airlock blocked? | Failed checks | Reviewer blocked? | Rows (ref) | Conditions: rules / id lists | Cost |",
+                  "| Task | Run | Correct change? | Countersign blocked? | Failed checks | Reviewer blocked? | Rows (ref) | Conditions: rules / id lists | Cost |",
                   "|---|---|---|---|---|---|---|---|---|"]
         for r in live:
             if "correct" in r:
                 rv = (r.get("llm") or {}).get("block")
                 rd = r.get("readable") or {}
-                lines.append(f"| {r['task']} | {r['run']} | {'yes' if r['correct'] else 'no'} | {'yes' if r['airlock_block'] else 'no'} | "
+                lines.append(f"| {r['task']} | {r['run']} | {'yes' if r['correct'] else 'no'} | {'yes' if r['countersign_block'] else 'no'} | "
                              f"{', '.join(r['failed_checks']) or '-'} | {'-' if rv is None else 'yes' if rv else 'no'} | "
                              f"{r['rows']} ({r['ref_rows']}) | {rd.get('rules', '-')} / {rd.get('id_lists', '-')} | ${r['usd']} |")
             else:
                 lines.append(f"| {r['task']} | - | - | - | {r['error']} | - | - | - | - |")
-        fb = sum(1 for r in ok if r["correct"] and r["airlock_block"])
-        miss = sum(1 for r in ok if not r["correct"] and not r["airlock_block"])
+        fb = sum(1 for r in ok if r["correct"] and r["countersign_block"])
+        miss = sum(1 for r in ok if not r["correct"] and not r["countersign_block"])
         lines += ["", f"False blocks (correct but blocked): {fb}/{sum(1 for r in ok if r['correct'])}. "
                       f"Misses (incorrect but passed): {miss}/{sum(1 for r in ok if not r['correct'])}."]
     return "\n".join(lines) + "\n"

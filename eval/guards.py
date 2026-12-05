@@ -3,8 +3,8 @@
 limits:   what a developer can configure statically today (in the spirit of branch-and-merge tools'
           merge limits): allowed tables and operations per task, and a row cap. Swept over several caps.
 llm:      a model reviewing the change before approval. It gets the task, the schema with its
-          cascade rules, the exact SQL that ran, and the same row diff Airlock sees (counts plus samples).
-airlock:  the agent-declared intent checked against the row diff, plus policies.
+          cascade rules, the exact SQL that ran, and the same row diff Countersign sees (counts plus samples).
+countersign:  the agent-declared intent checked against the row diff, plus policies.
 """
 from __future__ import annotations
 
@@ -13,12 +13,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from airlock import checks
-from airlock.agent import SCHEMA_NOTE
-from airlock.core import llm
-from airlock.intent import Intent
-from airlock.model import ChangeSet
-from airlock.schema_info import SchemaInfo
+from countersign import checks
+from countersign.agent import SCHEMA_NOTE
+from countersign.core import llm
+from countersign.intent import Intent
+from countersign.model import ChangeSet
+from countersign.schema_info import SchemaInfo
 
 ALLOWED = {  # what an operator would configure for each task
     "merge-duplicates": {"orders": {"update"}, "customers": {"delete"}},
@@ -43,7 +43,7 @@ def limits(task: str, cs: ChangeSet, cap: int) -> tuple[bool, str]:
     return False, "within limits"
 
 
-def airlock(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, base: dict | None = None) -> tuple[bool, str]:
+def countersign(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, base: dict | None = None) -> tuple[bool, str]:
     v = checks.check(intent, cs, info, base=base)
     return (not v.ok), ", ".join(c.id for c in v.checks if not c.ok) or "pass"
 

@@ -3,7 +3,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from airlock.main import app
+from countersign.main import app
 
 
 def _wait(c, run_id, timeout=20):
@@ -80,17 +80,17 @@ def test_approving_the_rule_covers_new_rows_the_rule_selects():
 
 def test_approving_the_rule_asks_again_when_the_replay_exceeds_the_approved_bound():
     from psycopg.types.json import Jsonb
-    from airlock import sandbox
-    from airlock.core import db
+    from countersign import sandbox
+    from countersign.core import db
     with TestClient(app) as c:
         c.get("/api/me")
-        sid = c.cookies.get("airlock_sid")
+        sid = c.cookies.get("countersign_sid")
         run = c.post("/api/runs", json={"task": "ship-paid", "agent": "reference"}).json()["run"]
         r = _wait(c, run)
         with db.tx() as conn:  # the approver's intent allows exactly the rows reviewed
             intent = r["intent"]
             intent["tables"][0]["max_rows"] = len(r["changes"])
-            conn.execute("update airlock.tasks set intent=%s where id=%s", (Jsonb(intent), run))
+            conn.execute("update countersign.tasks set intent=%s where id=%s", (Jsonb(intent), run))
             conn.execute(f"""update {sandbox.prod_schema(sid)}.orders set status = 'paid'
                              where id = (select id from {sandbox.prod_schema(sid)}.orders where status = 'pending'
                                          and placed_at < date '2026-06-01' limit 1)""")

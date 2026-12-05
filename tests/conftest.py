@@ -1,6 +1,6 @@
 import pytest
-from airlock.core import db
-from airlock import sandbox
+from countersign.core import db
+from countersign import sandbox
 
 
 @pytest.fixture(autouse=True)
@@ -20,5 +20,5 @@ def sid():
     yield s
     with db.tx() as conn:
         sandbox.drop_all(conn, s)
-        from airlock import agent_sql
+        from countersign import agent_sql
         agent_sql.drop_role(conn, s)

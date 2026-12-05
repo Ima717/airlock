@@ -1,4 +1,4 @@
-"""Airlock web service: API and the demo page, served from one origin."""
+"""Countersign web service: API and the demo page, served from one origin."""
 from __future__ import annotations
 
 import hashlib
@@ -26,9 +26,9 @@ from .intent import Intent
 from .model import ChangeSet
 from .tasks import TASKS
 
-log = logging.getLogger("airlock")
+log = logging.getLogger("countersign")
 WEB = Path(__file__).parent / "web"
-COOKIE = "airlock_sid"
+COOKIE = "countersign_sid"
 
 
 def _janitor() -> None:
@@ -36,7 +36,7 @@ def _janitor() -> None:
         time.sleep(600)
         try:
             with db.tx() as conn:
-                old = conn.execute("select id from airlock.sessions where last_seen < now() - interval '2 hours'").fetchall()
+                old = conn.execute("select id from countersign.sessions where last_seen < now() - interval '2 hours'").fetchall()
                 sandbox.expire(conn)
                 for r in old:
                     agent_sql.drop_role(conn, r["id"])
@@ -67,7 +67,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Airlock", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Countersign", version="0.2.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=WEB), name="static")
 
 
@@ -139,7 +139,7 @@ def _execute(run_id: int, sid: str, body: RunIn, trace_id: uuid.UUID, feedback: 
     try:
         base, br = service.open_branch(sid, run_id)
         with db.tx() as conn:
-            conn.execute("update airlock.tasks set base=%s, branch=%s where id=%s", (base, br, run_id))
+            conn.execute("update countersign.tasks set base=%s, branch=%s where id=%s", (base, br, run_id))
         trace.emit("branch", {"base": base, "branch": br})
         if replay:
             res = agent.run_replay(sid, br, Intent.model_validate(replay["intent"]), replay["writes"], replay["source"], trace)
@@ -153,12 +153,12 @@ def _execute(run_id: int, sid: str, body: RunIn, trace_id: uuid.UUID, feedback: 
         trace.emit("checked", {"ok": verdict.ok, "total": verdict.total})
         exp = explain.explain(res.intent, verdict)
         with db.tx() as conn:
-            conn.execute("""update airlock.tasks set status=%s, intent=%s, verdict=%s, explanation=%s, changes=%s, error=%s, writes=%s,
+            conn.execute("""update countersign.tasks set status=%s, intent=%s, verdict=%s, explanation=%s, changes=%s, error=%s, writes=%s,
                             labels=%s where id=%s""",
                          ("checked", Jsonb(res.intent.model_dump()) if res.intent else None, Jsonb(verdict.model_dump()),
                           Jsonb(exp), Jsonb(cs.model_dump()), res.error, Jsonb(res.writes),
                           Jsonb(labels.for_intent(res.intent, base_rows)), run_id))
-            conn.execute("insert into airlock.audit(session_id, task_id, event, payload) values (%s,%s,'checked',%s)",
+            conn.execute("insert into countersign.audit(session_id, task_id, event, payload) values (%s,%s,'checked',%s)",
                          (sid, run_id, Jsonb({"ok": verdict.ok, "total": verdict.total, "agent": body.agent})))
     except budget.BudgetExhausted:
         trace.emit("limit", {"reason": "The demo's daily model budget is used up. Fault-injected and reference runs still work."})
@@ -171,7 +171,7 @@ def _execute(run_id: int, sid: str, body: RunIn, trace_id: uuid.UUID, feedback: 
 
 def _fail(run_id: int, why: str) -> None:
     with db.tx() as conn:
-        conn.execute("update airlock.tasks set status='failed', error=%s where id=%s", (why, run_id))
+        conn.execute("update countersign.tasks set status='failed', error=%s where id=%s", (why, run_id))
 
 
 @app.post("/api/runs")
@@ -189,16 +189,16 @@ def start_run(body: RunIn, request: Request, response: Response, bg: BackgroundT
             raise HTTPException(429, f"{e}. Fault-injected and reference runs are unlimited.")
         if body.feedback_from:
             with db.tx() as conn:
-                prev = conn.execute("select verdict from airlock.tasks where id=%s and session_id=%s", (body.feedback_from, sid)).fetchone()
+                prev = conn.execute("select verdict from countersign.tasks where id=%s and session_id=%s", (body.feedback_from, sid)).fetchone()
             if prev and prev["verdict"]:
                 from .checks import Verdict
                 feedback = explain.feedback(Verdict.model_validate(prev["verdict"]))
     trace_id = uuid.uuid4()
     with db.tx() as conn:
-        busy = conn.execute("select count(*) as n from airlock.tasks where session_id=%s and status='running'", (sid,)).fetchone()["n"]
+        busy = conn.execute("select count(*) as n from countersign.tasks where session_id=%s and status='running'", (sid,)).fetchone()["n"]
         if busy:
             raise HTTPException(409, "a run is already in progress in your sandbox")
-        run_id = conn.execute("""insert into airlock.tasks(session_id, task, agent, status, fault, trace_id)
+        run_id = conn.execute("""insert into countersign.tasks(session_id, task, agent, status, fault, trace_id)
                                  values (%s,%s,%s,'running',%s,%s) returning id""",
                               (sid, body.task, body.agent, body.fault, trace_id)).fetchone()["id"]
     bg.add_task(_execute, run_id, sid, body, trace_id, feedback)
@@ -206,7 +206,7 @@ def start_run(body: RunIn, request: Request, response: Response, bg: BackgroundT
 
 
 def _own(conn, run_id: int, sid: str) -> dict:
-    row = conn.execute("select * from airlock.tasks where id=%s and session_id=%s", (run_id, sid)).fetchone()
+    row = conn.execute("select * from countersign.tasks where id=%s and session_id=%s", (run_id, sid)).fetchone()
     if not row:
         raise HTTPException(404, "no such run in your sandbox")
     return row
@@ -231,7 +231,7 @@ def approve(run_id: int, body: ApproveIn, request: Request, response: Response) 
     """The approval names the exact change set the visitor saw (its digest); a second click finds the run already merging."""
     sid = _sid(request, response)
     with db.tx() as conn:
-        row = conn.execute("select * from airlock.tasks where id=%s and session_id=%s for update", (run_id, sid)).fetchone()
+        row = conn.execute("select * from countersign.tasks where id=%s and session_id=%s for update", (run_id, sid)).fetchone()
         if not row:
             raise HTTPException(404, "no such run in your sandbox")
         if row["status"] != "checked":
@@ -243,8 +243,8 @@ def approve(run_id: int, body: ApproveIn, request: Request, response: Response) 
         try:
             intent = Intent.model_validate(row["intent"])
         except ValueError:
-            raise HTTPException(409, "this run was checked by an older version of Airlock; run it again")
-        conn.execute("update airlock.tasks set status='merging' where id=%s", (run_id,))
+            raise HTTPException(409, "this run was checked by an older version of Countersign; run it again")
+        conn.execute("update countersign.tasks set status='merging' where id=%s", (run_id,))
     try:
         result = service.merge(sid, ChangeSet.model_validate(row["changes"]), intent)
         record = result.model_dump()
@@ -258,9 +258,9 @@ def approve(run_id: int, body: ApproveIn, request: Request, response: Response) 
         record, status = {"ok": False, "conflicts": [{"table": "*", "pk": {}, "reason": f"merge failed: {type(e).__name__}"}],
                           "postcondition": "not run", "applied": {}}, "conflict"
     with db.tx() as conn:
-        conn.execute("update airlock.tasks set status=%s, merge=%s, approved_mode=%s where id=%s",
+        conn.execute("update countersign.tasks set status=%s, merge=%s, approved_mode=%s where id=%s",
                      (status, Jsonb(record), body.mode, run_id))
-        conn.execute("insert into airlock.audit(session_id, task_id, event, payload) values (%s,%s,'merge',%s)",
+        conn.execute("insert into countersign.audit(session_id, task_id, event, payload) values (%s,%s,'merge',%s)",
                      (sid, run_id, Jsonb({**record, "mode": body.mode})))
         sandbox.drop_task(conn, sid, run_id)
     return record
@@ -272,13 +272,13 @@ def _replay_under_rule(sid: str, row: dict, intent: Intent, first: service.Merge
     Otherwise stop and show the new change for review."""
     trace_id = uuid.uuid4()
     with db.tx() as conn:
-        new_id = conn.execute("""insert into airlock.tasks(session_id, task, agent, status, fault, trace_id, source_run)
+        new_id = conn.execute("""insert into countersign.tasks(session_id, task, agent, status, fault, trace_id, source_run)
                                  values (%s,%s,'replay','running',%s,%s,%s) returning id""",
                               (sid, row["task"], row["fault"], trace_id, row["id"])).fetchone()["id"]
     _execute(new_id, sid, RunIn(task=row["task"], agent="reference"), trace_id, None,
              {"intent": row["intent"], "writes": row["writes"], "source": row["id"]})
     with db.tx() as conn:
-        new = conn.execute("select * from airlock.tasks where id=%s", (new_id,)).fetchone()
+        new = conn.execute("select * from countersign.tasks where id=%s", (new_id,)).fetchone()
     out = {"run": new_id, "first_conflicts": [c.model_dump() for c in first.conflicts[:10]], "merged": False,
            "rows_before": len((row["changes"] or {}).get("changes", [])), "rows_after": len((new["changes"] or {}).get("changes", []))}
     if new["status"] != "checked" or not (new["verdict"] or {}).get("ok"):
@@ -286,7 +286,7 @@ def _replay_under_rule(sid: str, row: dict, intent: Intent, first: service.Merge
         return out
     second = service.merge(sid, ChangeSet.model_validate(new["changes"]), intent)
     with db.tx() as conn:
-        conn.execute("update airlock.tasks set status=%s, merge=%s, approved_mode='rule' where id=%s",
+        conn.execute("update countersign.tasks set status=%s, merge=%s, approved_mode='rule' where id=%s",
                      ("merged" if second.ok else "conflict", Jsonb(second.model_dump()), new_id))
         sandbox.drop_task(conn, sid, new_id)
     out.update(merged=second.ok, merge=second.model_dump())
@@ -304,7 +304,7 @@ def rebase(run_id: int, request: Request, response: Response, bg: BackgroundTask
         if row["status"] not in ("conflict", "checked") or not row["intent"] or not row["writes"]:
             raise HTTPException(409, "only runs with an intent and recorded writes can be rebased")
         trace_id = uuid.uuid4()
-        new_id = conn.execute("""insert into airlock.tasks(session_id, task, agent, status, fault, trace_id, source_run)
+        new_id = conn.execute("""insert into countersign.tasks(session_id, task, agent, status, fault, trace_id, source_run)
                                  values (%s,%s,'replay','running',%s,%s,%s) returning id""",
                               (sid, row["task"], row["fault"], trace_id, run_id)).fetchone()["id"]
     body = RunIn(task=row["task"], agent="reference")
@@ -317,7 +317,7 @@ def reject(run_id: int, request: Request, response: Response) -> dict:
     sid = _sid(request, response)
     with db.tx() as conn:
         _own(conn, run_id, sid)
-        conn.execute("update airlock.tasks set status='rejected' where id=%s", (run_id,))
+        conn.execute("update countersign.tasks set status='rejected' where id=%s", (run_id,))
         sandbox.drop_task(conn, sid, run_id)
     return {"ok": True}
 
@@ -349,7 +349,7 @@ def edit_production(run_id: int, body: EditIn, request: Request, response: Respo
             oid = conn.execute(sql.SQL("insert into {} values (gen_random_uuid(), %s, 'pending', 42.00, current_date) returning id").format(
                 sql.Identifier(prod, "orders")), (target["pk"]["id"],)).fetchone()["id"]
             out = {"table": "orders", "pk": {"id": str(oid)}, "change": f"a new order arrived for customer {target['pk']['id']}"}
-        conn.execute("insert into airlock.audit(session_id, task_id, event, payload) values (%s,%s,'edit-production',%s)",
+        conn.execute("insert into countersign.audit(session_id, task_id, event, payload) values (%s,%s,'edit-production',%s)",
                      (sid, run_id, Jsonb(out)))
     return {"edited": out}
 
@@ -359,7 +359,7 @@ def reset(request: Request, response: Response) -> dict:
     sid = _sid(request, response)
     with db.tx() as conn:
         sandbox.reset(conn, sid)
-        conn.execute("update airlock.tasks set status='rejected' where session_id=%s and status in ('running','checked')", (sid,))
+        conn.execute("update countersign.tasks set status='rejected' where session_id=%s and status in ('running','checked')", (sid,))
     return {"ok": True}
 
 

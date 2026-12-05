@@ -2,7 +2,7 @@
 import httpx
 import anthropic
 
-from airlock.core import llm
+from countersign.core import llm
 
 
 class _Block:

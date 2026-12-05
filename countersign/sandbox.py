@@ -18,15 +18,15 @@ from .schema_info import inspect
 SID_RX = re.compile(r"^[a-z0-9]{10}$")
 
 STATE_DDL = """
-create schema if not exists airlock;
-create table if not exists airlock.sessions (
+create schema if not exists countersign;
+create table if not exists countersign.sessions (
   id text primary key,
   created_at timestamptz not null default now(),
   last_seen timestamptz not null default now()
 );
-create table if not exists airlock.tasks (
+create table if not exists countersign.tasks (
   id bigserial primary key,
-  session_id text not null references airlock.sessions(id) on delete cascade,
+  session_id text not null references countersign.sessions(id) on delete cascade,
   task text not null,
   agent text not null,
   status text not null,
@@ -44,17 +44,17 @@ create table if not exists airlock.tasks (
   source_run bigint,
   created_at timestamptz not null default now()
 );
-alter table airlock.tasks add column if not exists fault text;
-alter table airlock.tasks add column if not exists trace_id uuid;
-alter table airlock.tasks add column if not exists base text;
-alter table airlock.tasks add column if not exists branch text;
-alter table airlock.tasks add column if not exists changes jsonb;
-alter table airlock.tasks add column if not exists error text;
-alter table airlock.tasks add column if not exists writes jsonb;
-alter table airlock.tasks add column if not exists source_run bigint;
-alter table airlock.tasks add column if not exists labels jsonb;
-alter table airlock.tasks add column if not exists approved_mode text;
-create table if not exists airlock.audit (
+alter table countersign.tasks add column if not exists fault text;
+alter table countersign.tasks add column if not exists trace_id uuid;
+alter table countersign.tasks add column if not exists base text;
+alter table countersign.tasks add column if not exists branch text;
+alter table countersign.tasks add column if not exists changes jsonb;
+alter table countersign.tasks add column if not exists error text;
+alter table countersign.tasks add column if not exists writes jsonb;
+alter table countersign.tasks add column if not exists source_run bigint;
+alter table countersign.tasks add column if not exists labels jsonb;
+alter table countersign.tasks add column if not exists approved_mode text;
+create table if not exists countersign.audit (
   id bigserial primary key,
   session_id text not null,
   task_id bigint,
@@ -83,7 +83,7 @@ def ensure(conn: Connection, sid: str, seed: int = 7) -> bool:
     """Create the visitor's sandbox if missing. Returns True when it was created."""
     schema = prod_schema(sid)
     exists = conn.execute("select 1 from pg_namespace where nspname = %s", (schema,)).fetchone()
-    conn.execute("insert into airlock.sessions(id) values (%s) on conflict (id) do update set last_seen = now()", (sid,))
+    conn.execute("insert into countersign.sessions(id) values (%s) on conflict (id) do update set last_seen = now()", (sid,))
     if exists:
         return False
     conn.execute(sql.SQL("create schema {}").format(sql.Identifier(schema)))
@@ -143,11 +143,11 @@ def drop_all(conn: Connection, sid: str) -> None:
 def expire(conn: Connection, max_age_minutes: int = 120, keep: int = 150) -> int:
     """Drop sandboxes idle for too long, and the oldest beyond `keep`. Returns how many were dropped."""
     rows = conn.execute(
-        """select id from airlock.sessions
+        """select id from countersign.sessions
            where last_seen < now() - make_interval(mins => %s)
-              or id not in (select id from airlock.sessions order by last_seen desc limit %s)""",
+              or id not in (select id from countersign.sessions order by last_seen desc limit %s)""",
         (max_age_minutes, keep)).fetchall()
     for r in rows:
         drop_all(conn, r["id"])
-        conn.execute("delete from airlock.sessions where id = %s", (r["id"],))
+        conn.execute("delete from countersign.sessions where id = %s", (r["id"],))
     return len(rows)

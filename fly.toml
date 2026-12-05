@@ -1,4 +1,4 @@
-app = "airlock-zyrelyx"
+app = "countersign-zyrelyx"
 primary_region = "fra"
 
 [build]

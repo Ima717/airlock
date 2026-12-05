@@ -2,7 +2,7 @@
 import pytest
 from pydantic import ValidationError
 
-from airlock.intent import Cond, Refs, matches, same
+from countersign.intent import Cond, Refs, matches, same
 
 CUST = [
     {"id": "a", "email": "ann@x.com", "created_at": "2026-01-01"},

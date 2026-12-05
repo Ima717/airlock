@@ -1,14 +1,14 @@
-"""Airlock on your own Postgres: branch a schema, let an agent (or a person) change the branch, then check
+"""Countersign on your own Postgres: branch a schema, let an agent (or a person) change the branch, then check
 the change against a declared intent and merge it all or nothing.
 
-    python -m airlock.cli branch --dsn "$DATABASE_URL" --schema public --name fix1
+    python -m countersign.cli branch --dsn "$DATABASE_URL" --schema public --name fix1
     # ... the agent works in schema fix1 (set search_path to fix1) ...
-    python -m airlock.cli check  --dsn "$DATABASE_URL" --base fix1_base --branch fix1 --intent intent.json
-    python -m airlock.cli merge  --dsn "$DATABASE_URL" --prod public --base fix1_base --branch fix1 --intent intent.json
-    python -m airlock.cli drop   --dsn "$DATABASE_URL" --name fix1
+    python -m countersign.cli check  --dsn "$DATABASE_URL" --base fix1_base --branch fix1 --intent intent.json
+    python -m countersign.cli merge  --dsn "$DATABASE_URL" --prod public --base fix1_base --branch fix1 --intent intent.json
+    python -m countersign.cli drop   --dsn "$DATABASE_URL" --name fix1
 
 `check` and `merge` exit with status 1 when the change does not conform, so they fit a CI job or a script.
-Requirements: every table has a primary key and no user triggers (Airlock refuses otherwise).
+Requirements: every table has a primary key and no user triggers (Countersign refuses otherwise).
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _print(v: checks.Verdict, as_json: bool) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="airlock", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="countersign", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("branch", help="copy a schema into <name>_base (frozen) and <name> (writable), from one snapshot")
     b.add_argument("--dsn", required=True); b.add_argument("--schema", required=True); b.add_argument("--name", required=True)

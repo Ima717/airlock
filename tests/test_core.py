@@ -2,8 +2,8 @@ import threading
 import pytest
 from pydantic import BaseModel, Field
 
-from airlock.core import budget, llm
-from airlock.core.traces import Trace, read
+from countersign.core import budget, llm
+from countersign.core.traces import Trace, read
 
 
 def test_budget_cap_is_never_exceeded_under_concurrency():

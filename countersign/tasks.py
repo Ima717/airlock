@@ -3,7 +3,7 @@
 The reference solution is what a careful operator would do. Each fault is one
 small, realistic mistake (the kind mutation testing uses) applied to that
 solution. The fault-injected agent replays a reference intent with faulty SQL,
-which is exactly the situation Airlock exists for: the stated intent is right,
+which is exactly the situation Countersign exists for: the stated intent is right,
 the executed change is not. It is always labelled as fault-injected in the UI.
 """
 from __future__ import annotations

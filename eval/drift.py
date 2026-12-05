@@ -4,7 +4,7 @@ For each task and seed: the reference change is checked and waits for approval; 
 three ways; then two approval policies try to merge:
 - rows:  the approval is bound to the reviewed rows (a stale-row check, as row-digest approvals do);
          on a conflict the person must approve again.
-- rule:  Airlock's "approve the rule": on a conflict, replay the agent's statements on current production and merge
+- rule:  Countersign's "approve the rule": on a conflict, replay the agent's statements on current production and merge
          without asking again only if every check passes against the approved intent.
 Outcome per policy: merged without asking again, asked again, and whether production ended up equal to what the
 correct change would produce on the drifted data (the reference re-run on current production).
@@ -15,10 +15,10 @@ import json
 
 from psycopg import sql
 
-from airlock import agent, sandbox, service
-from airlock.core import db
-from airlock.core.traces import Trace
-from airlock.model import ChangeSet
+from countersign import agent, sandbox, service
+from countersign.core import db
+from countersign.core.traces import Trace
+from countersign.model import ChangeSet
 
 
 def _k(cs: ChangeSet) -> set:

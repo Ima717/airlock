@@ -3,11 +3,11 @@ import itertools
 
 import pytest
 
-from airlock import agent, service
-from airlock.core.traces import Trace, read
-from airlock.tasks import TASKS
-from airlock.core import db
-from airlock.sandbox import prod_schema
+from countersign import agent, service
+from countersign.core.traces import Trace, read
+from countersign.tasks import TASKS
+from countersign.core import db
+from countersign.sandbox import prod_schema
 
 counter = itertools.count(1)
 

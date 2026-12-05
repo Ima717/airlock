@@ -28,10 +28,15 @@ class Settings:
     # Conservative defaults; override with PRICE_<MODEL>_IN / _OUT when prices are confirmed.
     default_price: ModelPrice = field(default_factory=lambda: ModelPrice(_f("PRICE_DEFAULT_IN", "5"), _f("PRICE_DEFAULT_OUT", "25")))
 
+    # Claude Sonnet 5.5 list price (USD per million tokens), checked 5 Dec 2026.
+    known_prices: dict = field(default_factory=lambda: {"claude-sonnet-5-5": (2.0, 10.0)})
+
     def price(self, model: str) -> ModelPrice:
         key = model.upper().replace("-", "_").replace(".", "_")
         if f"PRICE_{key}_IN" in os.environ:
             return ModelPrice(_f(f"PRICE_{key}_IN", "0"), _f(f"PRICE_{key}_OUT", "0"))
+        if model in self.known_prices:
+            return ModelPrice(*self.known_prices[model])
         return self.default_price
 
 

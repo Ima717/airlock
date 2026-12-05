@@ -1,11 +1,11 @@
 """The deterministic pipeline: branch, diff, intent checks, merge, and the SQL guard."""
 import pytest
 
-from airlock import agent_sql, checks, diff, sandbox
-from airlock.core import db
-from airlock.intent import Assign, Cond, Intent, TableIntent
-from airlock.merge import apply
-from airlock.schema_info import inspect
+from countersign import agent_sql, checks, diff, sandbox
+from countersign.core import db
+from countersign.intent import Assign, Cond, Intent, TableIntent
+from countersign.merge import apply
+from countersign.schema_info import inspect
 
 
 def _branch(sid, n=1):
@@ -204,7 +204,7 @@ def test_agent_role_cannot_see_production_even_past_the_guard(sid):
 
 
 def test_postcondition_rolls_back_when_production_triggers_add_changes(sid):
-    from airlock import service
+    from countersign import service
     base, br = _branch(sid)
     _run(sid, br, "update orders set status = 'shipped' where status = 'paid'")
     info, cs = _diff(sid, base, br)
@@ -242,7 +242,7 @@ def test_pool_connections_come_back_clean(sid):
 
 
 def test_merge_rechecks_the_approved_rule_against_current_production(sid):
-    from airlock import service
+    from countersign import service
     base, br = _branch(sid)
     _run(sid, br, "update orders set status = 'shipped' where status = 'paid'")
     info, cs = _diff(sid, base, br)
@@ -256,8 +256,8 @@ def test_merge_rechecks_the_approved_rule_against_current_production(sid):
 
 
 def test_merge_turns_database_errors_into_conflicts(sid):
-    from airlock import service
-    from airlock.model import ChangeSet, RowChange
+    from countersign import service
+    from countersign.model import ChangeSet, RowChange
     bogus = ChangeSet(changes=[RowChange(table="orders", op="insert", pk={"id": "00000000-0000-0000-0000-000000000001"},
                                          new={"id": "00000000-0000-0000-0000-000000000001", "customer_id": "00000000-0000-0000-0000-000000000002",
                                               "status": "paid", "total": "1.00", "placed_at": "2026-01-01T00:00:00"})])
@@ -266,7 +266,7 @@ def test_merge_turns_database_errors_into_conflicts(sid):
 
 
 def test_transform_rule_checks_normalised_values(sid):
-    from airlock.intent import Assign
+    from countersign.intent import Assign
     base, br = _branch(sid)
     _run(sid, br, "update customers set email = lower(trim(email)) where email <> lower(trim(email)) and name = 'Noah Weber'")
     info, cs = _diff(sid, base, br)
@@ -298,8 +298,8 @@ def test_reads_are_bounded_in_the_database(sid):
 
 
 def test_merge_refuses_rows_that_no_longer_satisfy_a_cross_table_rule(sid):
-    from airlock import service
-    from airlock.tasks import TASKS
+    from countersign import service
+    from countersign.tasks import TASKS
     base, br = _branch(sid)
     with db.tx() as conn:
         intent, steps = TASKS["cancel-stale"].reference(conn, sandbox.prod_schema(sid))

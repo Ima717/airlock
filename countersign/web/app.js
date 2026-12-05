@@ -166,14 +166,14 @@ function renderMerge(r) {
   const firstWhy = (x) => (x.first_conflicts || []).slice(0, 2).map((c) => `${esc(c.table)} ${esc(String(Object.values(c.pk)[0] || "").slice(0, 8))}: ${esc(c.reason)}`).join("; ");
   if (r.status === "merged" && m && m.replay && m.replay.merged) {
     $("#merge").innerHTML = `<div class="box ok"><strong>Merged after a replay, without asking again.</strong>
-      <p>Production changed while you were deciding (${firstWhy(m.replay)}). You approved the rule, so Airlock replayed the agent's statements on current production. The new change has ${m.replay.rows_after} row changes (you reviewed ${m.replay.rows_before}) and passed every check against the intent you approved. Post-check: ${esc(m.replay.merge.postcondition)}. ${esc(applied(m.replay.merge))}</p>
+      <p>Production changed while you were deciding (${firstWhy(m.replay)}). You approved the rule, so Countersign replayed the agent's statements on current production. The new change has ${m.replay.rows_after} row changes (you reviewed ${m.replay.rows_before}) and passed every check against the intent you approved. Post-check: ${esc(m.replay.merge.postcondition)}. ${esc(applied(m.replay.merge))}</p>
       <button type="button" class="ghost small" id="show-replay">Show the replayed change</button></div>`;
     $("#show-replay").addEventListener("click", () => follow(m.replay.run));
   } else if (r.status === "merged" && m) {
     $("#merge").innerHTML = `<div class="box ok"><strong>Merged.</strong> Production changed exactly as approved (post-check: ${esc(m.postcondition)}). ${esc(applied(m))}</div>`;
   } else if (r.status === "conflict" && m && m.replay) {
     $("#merge").innerHTML = `<div class="box bad"><strong>Production changed, and the replayed change no longer fits the rule you approved. Nothing was applied.</strong>
-      <p>First conflict: ${firstWhy(m.replay)}. Airlock replayed the agent's statements on current production: ${m.replay.rows_after} row changes (you reviewed ${m.replay.rows_before}). It needs your decision.</p>
+      <p>First conflict: ${firstWhy(m.replay)}. Countersign replayed the agent's statements on current production: ${m.replay.rows_after} row changes (you reviewed ${m.replay.rows_before}). It needs your decision.</p>
       <button type="button" id="show-replay">Review the replayed change</button></div>`;
     $("#show-replay").addEventListener("click", () => follow(m.replay.run));
   } else if (r.status === "conflict" && m) {
