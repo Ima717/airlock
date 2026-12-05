@@ -1,0 +1,127 @@
+"""Per-visitor sandboxes and per-task branches, as Postgres schemas.
+
+Each visitor gets a private "production" schema seeded with the synthetic CRM.
+Each task gets a frozen base copy and a writable branch copy of it. The copies
+are small, so a copy per task is cheap and keeps every judge's session isolated
+from every other judge's.
+"""
+from __future__ import annotations
+
+import re
+import secrets
+
+from psycopg import Connection, sql
+
+from . import crm
+from .schema_info import inspect
+
+SID_RX = re.compile(r"^[a-z0-9]{10}$")
+
+STATE_DDL = """
+create schema if not exists airlock;
+create table if not exists airlock.sessions (
+  id text primary key,
+  created_at timestamptz not null default now(),
+  last_seen timestamptz not null default now()
+);
+create table if not exists airlock.tasks (
+  id bigserial primary key,
+  session_id text not null references airlock.sessions(id) on delete cascade,
+  task text not null,
+  agent text not null,
+  status text not null,
+  intent jsonb,
+  verdict jsonb,
+  explanation jsonb,
+  merge jsonb,
+  created_at timestamptz not null default now()
+);
+create table if not exists airlock.audit (
+  id bigserial primary key,
+  session_id text not null,
+  task_id bigint,
+  at timestamptz not null default now(),
+  event text not null,
+  payload jsonb not null default '{}'
+);
+"""
+
+
+def migrate(conn: Connection) -> None:
+    conn.execute(STATE_DDL)
+
+
+def new_sid() -> str:
+    return "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(10))
+
+
+def prod_schema(sid: str) -> str:
+    if not SID_RX.match(sid):
+        raise ValueError("bad session id")
+    return f"s_{sid}"
+
+
+def ensure(conn: Connection, sid: str) -> bool:
+    """Create the visitor's sandbox if missing. Returns True when it was created."""
+    schema = prod_schema(sid)
+    exists = conn.execute("select 1 from pg_namespace where nspname = %s", (schema,)).fetchone()
+    conn.execute("insert into airlock.sessions(id) values (%s) on conflict (id) do update set last_seen = now()", (sid,))
+    if exists:
+        return False
+    conn.execute(sql.SQL("create schema {}").format(sql.Identifier(schema)))
+    crm.create(conn, schema)
+    return True
+
+
+def reset(conn: Connection, sid: str) -> None:
+    drop_all(conn, sid)
+    ensure(conn, sid)
+
+
+def clone(conn: Connection, src: str, dst: str) -> None:
+    """Copy every table of `src` into a new schema `dst`, with its keys, checks and foreign keys."""
+    info = inspect(conn, src)
+    conn.execute(sql.SQL("create schema {}").format(sql.Identifier(dst)))
+    for t in info.parents_first():
+        conn.execute(sql.SQL("create table {} (like {} including all)").format(sql.Identifier(dst, t), sql.Identifier(src, t)))
+        conn.execute(sql.SQL("insert into {} select * from {}").format(sql.Identifier(dst, t), sql.Identifier(src, t)))
+    for fk in info.fks:
+        conn.execute(sql.SQL("alter table {} add foreign key ({}) references {} ({}) on delete {}").format(
+            sql.Identifier(dst, fk.child), sql.SQL(", ").join(map(sql.Identifier, fk.child_cols)),
+            sql.Identifier(dst, fk.parent), sql.SQL(", ").join(map(sql.Identifier, fk.parent_cols)),
+            sql.SQL(fk.on_delete)))
+
+
+def branch(conn: Connection, sid: str, task_id: int) -> tuple[str, str]:
+    """Take a consistent base copy and a writable branch copy of the visitor's production."""
+    prod = prod_schema(sid)
+    base, br = f"{prod}_t{task_id}_base", f"{prod}_t{task_id}"
+    clone(conn, prod, base)
+    clone(conn, base, br)
+    return base, br
+
+
+def drop_task(conn: Connection, sid: str, task_id: int) -> None:
+    prod = prod_schema(sid)
+    for s in (f"{prod}_t{task_id}", f"{prod}_t{task_id}_base"):
+        conn.execute(sql.SQL("drop schema if exists {} cascade").format(sql.Identifier(s)))
+
+
+def drop_all(conn: Connection, sid: str) -> None:
+    prod = prod_schema(sid)
+    rows = conn.execute("select nspname from pg_namespace where nspname = %s or nspname like %s", (prod, prod + "\\_t%")).fetchall()
+    for r in rows:
+        conn.execute(sql.SQL("drop schema if exists {} cascade").format(sql.Identifier(r["nspname"])))
+
+
+def expire(conn: Connection, max_age_minutes: int = 120, keep: int = 150) -> int:
+    """Drop sandboxes idle for too long, and the oldest beyond `keep`. Returns how many were dropped."""
+    rows = conn.execute(
+        """select id from airlock.sessions
+           where last_seen < now() - make_interval(mins => %s)
+              or id not in (select id from airlock.sessions order by last_seen desc limit %s)""",
+        (max_age_minutes, keep)).fetchall()
+    for r in rows:
+        drop_all(conn, r["id"])
+        conn.execute("delete from airlock.sessions where id = %s", (r["id"],))
+    return len(rows)

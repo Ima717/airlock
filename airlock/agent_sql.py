@@ -1,0 +1,90 @@
+"""Running agent-written SQL on a branch, and nowhere else.
+
+Two independent layers:
+1. A parser guard (sqlglot): exactly one SELECT/INSERT/UPDATE/DELETE statement,
+   no schema-qualified tables, no functions that change settings or reach outside.
+2. Postgres privileges: the statement runs under a per-visitor role that can
+   only see that visitor's current branch schema. Even a statement that slipped
+   past the parser cannot read or write production.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import sqlglot
+from psycopg import Connection, sql
+from sqlglot import exp
+
+from .model import jsonable
+
+ALLOWED = (exp.Select, exp.Insert, exp.Update, exp.Delete, exp.Union)
+DENY_FUNCS = {"set_config", "current_setting", "dblink", "dblink_exec", "lo_import", "lo_export", "pg_read_file",
+              "pg_read_binary_file", "pg_ls_dir", "pg_sleep", "pg_terminate_backend", "pg_cancel_backend",
+              "query_to_xml", "pg_stat_file", "txid_current", "set_role"}
+MAX_ROWS = 50
+
+
+class Rejected(Exception):
+    """The statement was refused before it reached the database."""
+
+
+def guard(text: str) -> str:
+    """Return the statement kind ('select', 'insert', 'update', 'delete') or raise Rejected."""
+    try:
+        stmts = [s for s in sqlglot.parse(text, read="postgres") if s is not None]
+    except sqlglot.errors.ParseError as e:
+        raise Rejected(f"could not parse: {str(e).splitlines()[0][:160]}") from e
+    if len(stmts) != 1:
+        raise Rejected("exactly one statement per call")
+    s = stmts[0]
+    if not isinstance(s, ALLOWED):
+        raise Rejected(f"only SELECT, INSERT, UPDATE and DELETE are allowed (got {s.key.upper()})")
+    for t in s.find_all(exp.Table):
+        if t.args.get("db") or t.args.get("catalog"):
+            raise Rejected("schema-qualified table names are not allowed; you are already on your branch")
+    for f in s.find_all(exp.Func):
+        name = (f.sql_name() if not isinstance(f, exp.Anonymous) else f.name).lower()
+        if name in DENY_FUNCS or name.startswith("pg_") or name.startswith("lo_"):
+            raise Rejected(f"function {name} is not allowed")
+    for node in s.find_all(exp.Command, exp.Set):
+        raise Rejected(f"{node.key.upper()} is not allowed")
+    return "select" if isinstance(s, (exp.Select, exp.Union)) else s.key
+
+
+def role_name(sid: str) -> str:
+    return f"ag_{sid}"
+
+
+def ensure_role(conn: Connection, sid: str) -> None:
+    role = role_name(sid)
+    if not conn.execute("select 1 from pg_roles where rolname = %s", (role,)).fetchone():
+        conn.execute(sql.SQL("create role {} nologin noinherit").format(sql.Identifier(role)))
+        conn.execute(sql.SQL("grant {} to current_user").format(sql.Identifier(role)))
+
+
+def grant_branch(conn: Connection, sid: str, branch_schema: str) -> None:
+    ensure_role(conn, sid)
+    role = sql.Identifier(role_name(sid))
+    conn.execute(sql.SQL("grant usage on schema {} to {}").format(sql.Identifier(branch_schema), role))
+    conn.execute(sql.SQL("grant select, insert, update, delete on all tables in schema {} to {}").format(sql.Identifier(branch_schema), role))
+
+
+def drop_role(conn: Connection, sid: str) -> None:
+    role = role_name(sid)
+    if conn.execute("select 1 from pg_roles where rolname = %s", (role,)).fetchone():
+        conn.execute(sql.SQL("drop owned by {}").format(sql.Identifier(role)))
+        conn.execute(sql.SQL("drop role {}").format(sql.Identifier(role)))
+
+
+def run(conn: Connection, sid: str, branch_schema: str, text: str, timeout_ms: int = 2000) -> dict[str, Any]:
+    """Execute one guarded statement on the branch, inside a savepoint. Returns rows (for SELECT) and rowcount."""
+    kind = guard(text)
+    with conn.transaction():
+        conn.execute(sql.SQL("set local search_path = {}").format(sql.Identifier(branch_schema)))
+        conn.execute(sql.SQL("set local statement_timeout = {}").format(sql.Literal(timeout_ms)))
+        conn.execute(sql.SQL("set local role {}").format(sql.Identifier(role_name(sid))))
+        cur = conn.execute(text)
+        rows = [jsonable(dict(r)) for r in cur.fetchmany(MAX_ROWS)] if cur.description else []
+        out = {"kind": kind, "rowcount": cur.rowcount, "rows": rows, "truncated": bool(cur.description) and len(rows) == MAX_ROWS}
+        conn.execute("reset role")
+    return out
