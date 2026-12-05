@@ -19,7 +19,7 @@ def _wait(c, run_id, timeout=20):
 def test_fault_run_is_blocked_and_cannot_be_merged():
     with TestClient(app) as c:
         me = c.get("/api/me").json()
-        assert me["counts"]["customers"] == 71
+        assert me["counts"]["customers"] == 77
         run = c.post("/api/runs", json={"task": "merge-duplicates", "agent": "fault", "fault": "order-of-operations"}).json()["run"]
         r = _wait(c, run)
         assert r["status"] == "checked" and not r["verdict"]["ok"]

@@ -24,7 +24,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      DAILY_BUDGET_USD: "6"
+      DAILY_BUDGET_USD: "8"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

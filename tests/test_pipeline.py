@@ -36,7 +36,7 @@ def test_seed_is_deterministic_and_has_duplicates(sid):
     with db.tx() as conn:
         n = conn.execute(f"select count(*) c from s_{sid}.customers").fetchone()["c"]
         dups = conn.execute(f"select count(*) c from (select lower(trim(email)) e from s_{sid}.customers group by 1 having count(*) > 1) d").fetchone()["c"]
-    assert n == 71 and dups == 9
+    assert n == 77 and dups == 9
 
 
 def test_diff_sees_cascades_the_agent_never_wrote(sid):

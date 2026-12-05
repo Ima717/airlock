@@ -90,6 +90,7 @@ def main() -> None:
             sandbox.ensure(conn, sid, seed=seed)
         info = None
         for task_id, task in TASKS.items():
+            ref_key = None
             variants = [("R", None)] + [("A", f.id) for f in task.faults(None, None)] + [("C", f.id) for f in task.faults(None, None)]
             for cond, fault in variants:
                 run_no += 1
@@ -101,7 +102,11 @@ def main() -> None:
                 cs, _, base_rows = service.evaluate_full(sid, base, br, res.intent)
                 intent = res.intent if cond != "C" else consistent_intent(cs, f"(declared to match its own SQL) {task.title}")
                 row = {"seed": seed, "task": task_id, "condition": cond, "fault": fault or "none", "rows": len(cs.changes),
-                       "summary": cs.summary(), "faulty": cond in ("A", "C") and bool(cs.changes)}
+                       "summary": cs.summary()}
+                if cond == "R":
+                    ref_key = key(cs)
+                # A fault counts only where it changed the data differently from the reference on this seed.
+                row["faulty"] = cond in ("A", "C") and bool(cs.changes) and key(cs) != ref_key
                 t_chk = time.perf_counter()
                 b, why = guards.airlock(intent, cs, info, base_rows)
                 row["airlock"] = {"block": b, "why": why, "ms": round((time.perf_counter() - t_chk) * 1000, 2)}
@@ -259,7 +264,7 @@ def render(meta, rep, live):
     head = "| Guard | " + " | ".join(g) + " |\n|---|" + "---|" * len(g) + "\n"
     lines = [f"# Airlock evaluation ({meta['generated_at']}, commit {meta['commit']})", "",
              f"Seeds: {meta['seeds']} (LLM reviewer on {meta['llm_seeds']}); distinct task × fault pairs: {rep['distinct_pairs']}; "
-             f"faults that changed nothing on some seed: {rep['noop_faults']}; LLM reviewer calls with no valid answer (excluded from its rates): {rep.get('llm_unanswered', 0)}. All data synthetic. Models: {meta['models']['primary']}.", "",
+             f"fault runs that changed nothing or the same rows as the reference (excluded): {rep['noop_faults']}; LLM reviewer calls with no valid answer (excluded from its rates): {rep.get('llm_unanswered', 0)}. All data synthetic. Models: {meta['models']['primary']}.", "",
              "## Blocked faulty changes (condition A: correct intent, faulty SQL). Higher is better.", "",
              head + "| blocked | " + " | ".join(pct(rep['A'][x]) for x in g) + " |", "",
              "## Wrongly blocked correct changes (condition R: reference solutions). Lower is better.", "",

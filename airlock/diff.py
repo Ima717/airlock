@@ -1,7 +1,8 @@
 """Row-level diff between a frozen base copy and the agent's branch.
 
-Diffing data instead of parsing the agent's SQL is the point: cascades,
-defaults and triggers show up because they changed rows, whoever wrote them.
+Diffing data instead of parsing the agent's SQL is the point: cascades and
+defaults show up because they changed rows, whoever wrote them. Tables with
+user triggers are refused (see compute).
 """
 from __future__ import annotations
 
@@ -16,7 +17,12 @@ def _rows(conn: Connection, schema: str, table: str, pk: tuple[str, ...]) -> dic
     return {tuple(jsonable(r[c]) for c in pk): jsonable(dict(r)) for r in rows}
 
 
-def compute(conn: Connection, info: SchemaInfo, base: str, branch: str) -> ChangeSet:
+def compute(conn: Connection, info: SchemaInfo, base: str, branch: str, allow_triggers: bool = False) -> ChangeSet:
+    """`allow_triggers` is only for the merge post-condition, whose job is to catch what triggers add."""
+    if info.triggers and not allow_triggers:
+        # A branch copy does not carry triggers, and a trigger that fires again at merge time (an updated_at stamp)
+        # would make production differ from the approved change set. Refuse instead of pretending.
+        raise ValueError(f"tables with user triggers are not supported yet: {', '.join(info.triggers)}")
     changes: list[RowChange] = []
     for name in info.parents_first():
         t = info.tables[name]

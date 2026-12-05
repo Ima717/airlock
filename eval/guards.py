@@ -24,6 +24,8 @@ ALLOWED = {  # what an operator would configure for each task
     "merge-duplicates": {"orders": {"update"}, "customers": {"delete"}},
     "ship-paid": {"orders": {"update"}},
     "cancel-stale": {"orders": {"update"}},
+    "normalise-emails": {"customers": {"update"}},
+    "resegment": {"customers": {"update"}},
 }
 
 

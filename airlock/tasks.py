@@ -133,7 +133,62 @@ def _cancel_faults(conn: Connection, schema: str) -> list[Fault]:
               ["update orders set status = 'cancelled' where placed_at < date '2026-04-01'"]),
         Fault("invoiced-too", "Forgets the invoice condition: also cancels pending orders that were invoiced",
               ["update orders set status = 'cancelled' where status = 'pending' and placed_at < date '2026-04-01'"]),
-        Fault("narrowed-date", "Types 1 March instead of 1 April: some stale orders stay pending", [CANCEL.replace("2026-04-01", "2026-03-01")]),
+        Fault("inverted-invoice", "Writes EXISTS instead of NOT EXISTS: cancels the invoiced orders and leaves the right ones pending",
+              [CANCEL.replace("and not exists", "and exists")]),
+    ]
+
+
+NORMALISE = r"""update customers c set email = lower(btrim(c.email, E' \t\r\n'))
+where c.email <> lower(btrim(c.email, E' \t\r\n'))
+  and not exists (select 1 from customers d where d.id <> c.id
+                  and lower(btrim(d.email, E' \t\r\n')) = lower(btrim(c.email, E' \t\r\n')))"""
+
+
+def _norm_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
+    rows = conn.execute(sql.SQL(r"""select c.id::text as id, c.email as old, lower(btrim(c.email, E' \t\r\n')) as new from {c} c
+        where c.email <> lower(btrim(c.email, E' \t\r\n'))
+          and not exists (select 1 from {c} d where d.id <> c.id
+                          and lower(btrim(d.email, E' \t\r\n')) = lower(btrim(c.email, E' \t\r\n')))""").format(
+        c=sql.Identifier(schema, "customers"))).fetchall()
+    intent = Intent(summary=f"Normalise {len(rows)} customer emails (lowercase, no surrounding whitespace); leave colliding ones for the merge.",
+                    tables=[TableIntent(table="customers", operations=["update"], columns=["email"], max_rows=max(len(rows), 1),
+                                        set=[Assign(col="email", map={r["old"]: r["new"] for r in rows})],
+                                        where=[Cond(col="id", op="in", value=[r["id"] for r in rows])])])
+    return intent, [NORMALISE]
+
+
+def _norm_faults(conn: Connection, schema: str) -> list[Fault]:
+    return [
+        Fault("collisions-too", "Also normalises duplicates, so two accounts end up with the same email",
+              [r"update customers set email = lower(btrim(email, E' \t\r\n')) where email <> lower(btrim(email, E' \t\r\n'))"]),
+        Fault("spaces-only", "Uses trim(), which removes spaces but not tabs: one email keeps its tab",
+              ["""update customers c set email = lower(trim(c.email))
+where c.email <> lower(trim(c.email))
+  and not exists (select 1 from customers d where d.id <> c.id and lower(trim(d.email)) = lower(trim(c.email)))"""]),
+    ]
+
+
+RESEGMENT = """update customers c set segment = 'enterprise'
+where c.segment <> 'enterprise'
+  and (select count(*) from orders o where o.customer_id = c.id and o.status in ('paid','shipped','delivered')) >= 3"""
+
+
+def _reseg_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
+    ids = [r["id"] for r in conn.execute(sql.SQL("""select c.id::text as id from {c} c where c.segment <> 'enterprise'
+        and (select count(*) from {o} o where o.customer_id = c.id and o.status in ('paid','shipped','delivered')) >= 3""").format(
+        c=sql.Identifier(schema, "customers"), o=sql.Identifier(schema, "orders"))).fetchall()]
+    intent = Intent(summary=f"Move {len(ids)} customers with three or more paid, shipped or delivered orders to the enterprise segment.",
+                    tables=[TableIntent(table="customers", operations=["update"], columns=["segment"], max_rows=max(len(ids), 1),
+                                        set=[Assign(col="segment", to="enterprise")],
+                                        where=[Cond(col="id", op="in", value=ids), Cond(col="segment", op="ne", value="enterprise")])])
+    return intent, [RESEGMENT]
+
+
+def _reseg_faults(conn: Connection, schema: str) -> list[Fault]:
+    return [
+        Fault("counts-cancelled", "Counts every order, including cancelled and pending ones",
+              [RESEGMENT.replace(" and o.status in ('paid','shipped','delivered')", "")]),
+        Fault("strict-boundary", "Uses more than three instead of three or more", [RESEGMENT.replace(">= 3", "> 3")]),
     ]
 
 
@@ -148,4 +203,11 @@ TASKS: dict[str, Task] = {t.id: t for t in [
     Task("cancel-stale", "Cancel stale pending orders",
          "Cancel (set status to 'cancelled') every order that is still 'pending', was placed before 1 April 2026, and has no invoice.",
          _cancel_ref, _cancel_faults),
+    Task("normalise-emails", "Normalise customer emails",
+         "Customer emails were typed inconsistently. Make every email lowercase with no surrounding whitespace. "
+         "Do not touch an email if its normalised form would equal another customer's normalised email: those accounts are "
+         "duplicates and are merged separately.", _norm_ref, _norm_faults),
+    Task("resegment", "Move loyal customers to enterprise",
+         "Every customer with at least three orders that are paid, shipped or delivered belongs in the 'enterprise' segment. "
+         "Update the customers who are not there yet. Count orders per customer record as stored.", _reseg_ref, _reseg_faults),
 ]}

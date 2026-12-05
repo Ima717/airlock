@@ -111,6 +111,21 @@ def create(conn: Connection, schema: str, seed: int = 7) -> dict[str, int]:
         orders.append((_id("o", 9001), t2, "pending", Decimal("75.50"), date(2026, 3, 20)))
         items.append((_id("i", 90010), _id("o", 9001), "HINGE-S", 5, Decimal("15.10")))
         invoices.append((_id("v", 9001), _id("o", 9001), "INV-2026-09001", Decimal("75.50"), date(2026, 3, 21)))
+        # 4. emails typed messily by unique customers (not duplicates): a normalisation task must fix these
+        #    and leave alone the ones whose normalised form collides with another account.
+        messy = [("Ivo Brandt", "Ivo.Brandt@Example.com", "DE"), ("Mia Costa", "mia.costa@example.com ", "IT"),
+                 ("Noah Weber", "  NOAH.WEBER@EXAMPLE.COM", "AT"), ("Olga Nagy", "olga.nagy@example.com\t", "HU"),
+                 ("Paul Roux", "Paul.Roux@example.COM", "FR"), ("Rita Sousa", "rita.sousa@example.com", "ES")]
+        cur.executemany(sql.SQL("insert into {} values (%s,%s,%s,%s,%s,%s)").format(q("customers")), [
+            (_id("c", 950 + k), nm, em.replace("\\t", "\t"), ctry, "smb", date(2026, 4, 1) + timedelta(days=k)) for k, (nm, em, ctry) in enumerate(messy)])
+        for k in range(6):
+            for j in range(k % 4):
+                oid = _id("o", 9500 + k * 10 + j)
+                st = ["paid", "shipped", "delivered", "cancelled"][(k + j) % 4]
+                orders.append((oid, _id("c", 950 + k), st, Decimal("49.90"), date(2026, 4, 5) + timedelta(days=j * 7)))
+                items.append((_id("i", 95000 + k * 10 + j), oid, "CABLE-2M", 1, Decimal("49.90")))
+                if st in ("paid", "shipped", "delivered"):
+                    invoices.append((_id("v", 9500 + k * 10 + j), oid, f"INV-2026-{9500 + k * 10 + j:05d}", Decimal("49.90"), date(2026, 4, 6) + timedelta(days=j * 7)))
         cur.executemany(sql.SQL("insert into {} values (%s,%s,%s,%s,%s)").format(q("orders")), orders)
         cur.executemany(sql.SQL("insert into {} values (%s,%s,%s,%s,%s)").format(q("order_items")), items)
         cur.executemany(sql.SQL("insert into {} values (%s,%s,%s,%s,%s)").format(q("invoices")), invoices)

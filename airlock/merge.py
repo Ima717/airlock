@@ -140,7 +140,7 @@ def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet, intent: 
         bump(c.table, "delete")
 
     # Post-condition: what actually changed in production must be exactly what was approved.
-    actual = diffmod.compute(conn, info, snap, prod)
+    actual = diffmod.compute(conn, info, snap, prod, allow_triggers=True)
     conn.execute(sql.SQL("drop schema {} cascade").format(sql.Identifier(snap)))
     key = lambda c: (c.table, c.op, tuple(sorted(c.pk.items())), tuple(sorted((c.new or {}).items())))  # noqa: E731
     want, got = sorted(map(key, cs.changes)), sorted(map(key, actual.changes))

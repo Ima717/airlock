@@ -28,6 +28,7 @@ class SchemaInfo:
     schema: str
     tables: dict[str, Table] = field(default_factory=dict)
     fks: list[ForeignKey] = field(default_factory=list)
+    triggers: list[str] = field(default_factory=list)  # "table.trigger" for user triggers
 
     def parents_first(self) -> list[str]:
         """Tables ordered so every parent precedes its children (for inserts)."""
@@ -46,6 +47,9 @@ _ON_DELETE = {"c": "cascade", "r": "restrict", "a": "no action", "n": "set null"
 
 def inspect(conn: Connection, schema: str) -> SchemaInfo:
     info = SchemaInfo(schema)
+    info.triggers = [f"{r['t']}.{r['g']}" for r in conn.execute(
+        """select c.relname as t, g.tgname as g from pg_trigger g join pg_class c on c.oid = g.tgrelid
+           join pg_namespace s on s.oid = c.relnamespace where s.nspname = %s and not g.tgisinternal""", (schema,)).fetchall()]
     rows = conn.execute(
         """select c.relname as t, a.attname as col, a.attnum as n
            from pg_class c join pg_namespace s on s.oid = c.relnamespace
