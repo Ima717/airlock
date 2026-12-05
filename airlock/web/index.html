@@ -1,10 +1,81 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Airlock</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;color:#1a1a1a}code{background:#f2f2f2;padding:.1rem .3rem}</style>
-</head><body>
-<h1>Airlock</h1>
-<p>Reviewable, mergeable data changes for AI agents. The demo is being built during the Zyrelyx Global AI Hackathon (1–7 Dec 2026).</p>
-<p>Service health: <code id="h">checking…</code></p>
-<script>fetch('/healthz').then(r=>r.json()).then(j=>document.getElementById('h').textContent=JSON.stringify(j)).catch(()=>document.getElementById('h').textContent='unreachable')</script>
-</body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airlock: reviewable data changes for AI agents</title>
+<meta name="description" content="The agent declares what it will change. Airlock checks every row it actually changed, cascades included, before anything reaches production.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><strong>Airlock</strong></div>
+  <p class="lede">The agent declares what it will change. Airlock checks every row it actually changed, cascades included, before anything reaches production.</p>
+  <div class="top-actions">
+    <a href="https://github.com/Ima717/airlock" target="_blank" rel="noopener">Source and architecture</a>
+    <button id="reset" class="ghost" type="button">Reset my sandbox</button>
+  </div>
+</header>
+
+<section class="sandbox-note" id="note">
+  You have a private copy of a small CRM (synthetic data): <span id="counts">loading…</span>. Nothing you do here affects anyone else.
+</section>
+
+<section class="tasks" aria-label="Tasks">
+  <div class="task-tabs" id="tabs" role="tablist"></div>
+  <p class="instruction" id="instruction"></p>
+  <div class="run-bar">
+    <button id="run-live" type="button">Run the live agent</button>
+    <span class="or">or</span>
+    <label class="fault-pick">
+      <span>Run with an injected fault</span>
+      <select id="fault"></select>
+    </label>
+    <button id="run-fault" class="warn" type="button">Run with this fault</button>
+    <button id="run-ref" class="ghost" type="button">Run the reference solution</button>
+  </div>
+  <p class="hint" id="hint">The fault-injected run uses the correct intent and one deliberate mistake in the SQL. It exists so you can see a block happen on demand.</p>
+</section>
+
+<main class="chamber" id="chamber" hidden>
+  <section class="door declared" aria-labelledby="h-declared">
+    <h2 id="h-declared">Declared</h2>
+    <p class="door-sub">What the agent said it would change, before writing anything.</p>
+    <div id="intent" class="intent"><p class="empty">Waiting for the agent to declare its intent.</p></div>
+    <h3>What the agent did</h3>
+    <ol id="steps" class="steps"></ol>
+  </section>
+
+  <section class="seal" aria-labelledby="h-seal" aria-live="polite">
+    <h2 id="h-seal" class="sr">Checks</h2>
+    <div id="verdict" class="verdict pending"><span id="verdict-text">Running…</span></div>
+    <ul id="checks" class="checks"></ul>
+    <div id="explain" class="explain"></div>
+    <div class="actions" id="actions" hidden>
+      <button id="approve" type="button">Approve and merge</button>
+      <button id="reject" class="ghost" type="button">Reject</button>
+      <button id="retry" class="ghost" type="button" hidden>Send the failures back to the agent</button>
+    </div>
+    <div class="concurrency" id="concurrency" hidden>
+      <p>While this waits for approval, production can change. Try it:</p>
+      <button id="edit-row" class="ghost small" type="button">A colleague edits an order in this change set</button>
+      <button id="new-order" class="ghost small" type="button">A new order arrives for a customer being deleted</button>
+    </div>
+    <div id="merge" class="merge"></div>
+  </section>
+
+  <section class="door observed" aria-labelledby="h-observed">
+    <h2 id="h-observed">Observed</h2>
+    <p class="door-sub">Every row that actually changed on the branch, whoever changed it.</p>
+    <div id="changes" class="changes"><p class="empty">No changes yet.</p></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>Built for the Zyrelyx Global AI Hackathon, 1–7 December 2026. All data in this demo is synthetic. Live agent runs are rate-limited per visitor and capped per day; fault-injected and reference runs are unlimited.</p>
+</footer>
+<script src="/static/app.js" type="module"></script>
+</body>
+</html>
