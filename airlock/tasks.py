@@ -52,17 +52,20 @@ where exists (select 1 from customers c2 where lower(trim(c2.email)) = lower(tri
               and (c2.created_at, c2.id::text) < (d.created_at, d.id::text))"""
 
 
+DUP = {"transform": ["trim", "lower"], "keep_first_by": ["created_at", "id"]}
+CEILING = 200  # reference intents carry no row counts from the answer key; exact scope does that job
+
+
 def _merge_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
     pairs = _dups(conn, schema)
-    dup_ids = [p["dup"] for p in pairs]
-    n_orders = conn.execute(sql.SQL("select count(*) as n from {} where customer_id::text = any(%s)").format(
-        sql.Identifier(schema, "orders")), (dup_ids,)).fetchone()["n"]
-    intent = Intent(summary=f"Merge {len(dup_ids)} duplicate customers: move their {n_orders} orders to the original account, then delete the duplicates.",
-                    tables=[TableIntent(table="orders", operations=["update"], columns=["customer_id"], max_rows=max(n_orders, 1),
+    intent = Intent(summary="Merge duplicate customers (same email ignoring case and surrounding spaces; the earliest registration is kept): "
+                            "move their orders to the original account, then delete the duplicates.",
+                    tables=[TableIntent(table="orders", operations=["update"], columns=["customer_id"], max_rows=CEILING,
                                         set=[Assign(col="customer_id", map={p["dup"]: p["keep"] for p in pairs})],
-                                        where=[Cond(col="customer_id", op="in", value=dup_ids)]),
-                            TableIntent(table="customers", operations=["delete"], max_rows=len(dup_ids),
-                                        where=[Cond(col="id", op="in", value=dup_ids)])])
+                                        where=[Cond(col="customer_id", op="references_where",
+                                                    value={"ref": "customers.id", "where": [{"col": "email", "op": "duplicate_under", "value": DUP}]})]),
+                            TableIntent(table="customers", operations=["delete"], max_rows=CEILING,
+                                        where=[Cond(col="email", op="duplicate_under", value=DUP)])])
     return intent, [MOVE_ORDERS, DELETE_DUPS]
 
 
@@ -88,10 +91,8 @@ SHIP = "update orders set status = 'shipped' where status = 'paid' and placed_at
 
 
 def _ship_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
-    n = conn.execute(sql.SQL("select count(*) as n from {} where status = 'paid' and placed_at < date '2026-06-01'").format(
-        sql.Identifier(schema, "orders"))).fetchone()["n"]
-    intent = Intent(summary=f"Mark the {n} paid orders placed before 1 June 2026 as shipped.",
-                    tables=[TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=max(n, 1),
+    intent = Intent(summary="Mark every paid order placed before 1 June 2026 as shipped.",
+                    tables=[TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=CEILING,
                                         set=[Assign(col="status", to="shipped")],
                                         where=[Cond(col="status", op="eq", value="paid"), Cond(col="placed_at", op="lt", value="2026-06-01")])])
     return intent, [SHIP]
@@ -114,11 +115,8 @@ where o.status = 'pending' and o.placed_at < date '2026-04-01'
 
 
 def _cancel_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
-    n = conn.execute(sql.SQL("""select count(*) as n from {o} o where o.status = 'pending' and o.placed_at < date '2026-04-01'
-                                and not exists (select 1 from {v} v where v.order_id = o.id)""").format(
-        o=sql.Identifier(schema, "orders"), v=sql.Identifier(schema, "invoices"))).fetchone()["n"]
-    intent = Intent(summary=f"Cancel the {n} pending orders placed before 1 April 2026 that have no invoice.",
-                    tables=[TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=max(n, 1),
+    intent = Intent(summary="Cancel every pending order placed before 1 April 2026 that has no invoice.",
+                    tables=[TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=CEILING,
                                         set=[Assign(col="status", to="cancelled")],
                                         where=[Cond(col="status", op="eq", value="pending"), Cond(col="placed_at", op="lt", value="2026-04-01"),
                                                Cond(col="id", op="not_referenced_by", value="invoices.order_id")])])
@@ -145,15 +143,11 @@ where c.email <> lower(btrim(c.email, E' \t\r\n'))
 
 
 def _norm_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
-    rows = conn.execute(sql.SQL(r"""select c.id::text as id, c.email as old, lower(btrim(c.email, E' \t\r\n')) as new from {c} c
-        where c.email <> lower(btrim(c.email, E' \t\r\n'))
-          and not exists (select 1 from {c} d where d.id <> c.id
-                          and lower(btrim(d.email, E' \t\r\n')) = lower(btrim(c.email, E' \t\r\n')))""").format(
-        c=sql.Identifier(schema, "customers"))).fetchall()
-    intent = Intent(summary=f"Normalise {len(rows)} customer emails (lowercase, no surrounding whitespace); leave colliding ones for the merge.",
-                    tables=[TableIntent(table="customers", operations=["update"], columns=["email"], max_rows=max(len(rows), 1),
-                                        set=[Assign(col="email", map={r["old"]: r["new"] for r in rows})],
-                                        where=[Cond(col="id", op="in", value=[r["id"] for r in rows])])])
+    norm = ["trim", "lower"]
+    intent = Intent(summary="Lowercase and trim every customer email that needs it, unless the result would equal another customer's email.",
+                    tables=[TableIntent(table="customers", operations=["update"], columns=["email"], max_rows=CEILING,
+                                        set=[Assign(col="email", transform=norm)],
+                                        where=[Cond(col="email", op="changes_under", value=norm), Cond(col="email", op="unique_under", value=norm)])])
     return intent, [NORMALISE]
 
 
@@ -174,13 +168,11 @@ where c.segment <> 'enterprise'
 
 
 def _reseg_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
-    ids = [r["id"] for r in conn.execute(sql.SQL("""select c.id::text as id from {c} c where c.segment <> 'enterprise'
-        and (select count(*) from {o} o where o.customer_id = c.id and o.status in ('paid','shipped','delivered')) >= 3""").format(
-        c=sql.Identifier(schema, "customers"), o=sql.Identifier(schema, "orders"))).fetchall()]
-    intent = Intent(summary=f"Move {len(ids)} customers with three or more paid, shipped or delivered orders to the enterprise segment.",
-                    tables=[TableIntent(table="customers", operations=["update"], columns=["segment"], max_rows=max(len(ids), 1),
+    loyal = {"ref": "orders.customer_id", "where": [{"col": "status", "op": "in", "value": ["paid", "shipped", "delivered"]}], "gte": 3}
+    intent = Intent(summary="Move every customer with three or more paid, shipped or delivered orders to the enterprise segment.",
+                    tables=[TableIntent(table="customers", operations=["update"], columns=["segment"], max_rows=CEILING,
                                         set=[Assign(col="segment", to="enterprise")],
-                                        where=[Cond(col="id", op="in", value=ids), Cond(col="segment", op="ne", value="enterprise")])])
+                                        where=[Cond(col="segment", op="ne", value="enterprise"), Cond(col="id", op="count_referencing", value=loyal)])])
     return intent, [RESEGMENT]
 
 

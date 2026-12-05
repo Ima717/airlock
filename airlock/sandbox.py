@@ -101,13 +101,21 @@ def clone(conn: Connection, src: str, dst: str) -> None:
     info = inspect(conn, src)
     conn.execute(sql.SQL("create schema {}").format(sql.Identifier(dst)))
     for t in info.parents_first():
+        tb = info.tables[t]
+        cols = sql.SQL(", ").join(map(sql.Identifier, tb.writable(tb.columns)))
         conn.execute(sql.SQL("create table {} (like {} including all)").format(sql.Identifier(dst, t), sql.Identifier(src, t)))
-        conn.execute(sql.SQL("insert into {} select * from {}").format(sql.Identifier(dst, t), sql.Identifier(src, t)))
+        conn.execute(sql.SQL("insert into {} ({}) overriding system value select {} from {}").format(
+            sql.Identifier(dst, t), cols, cols, sql.Identifier(src, t)))
+        for col in tb.identity:  # the copy gets its own identity sequence: start it after the copied rows
+            conn.execute(sql.SQL("select setval(pg_get_serial_sequence({}, {}), coalesce(max({}), 1), max({}) is not null) from {}").format(
+                sql.Literal(f'{sql.Identifier(dst, t).as_string(conn)}'), sql.Literal(col), sql.Identifier(col), sql.Identifier(col),
+                sql.Identifier(dst, t)))
     for fk in info.fks:
+        # A parent in another schema (e.g. Supabase's auth.users) stays where it is; the copy points at it.
+        parent = sql.Identifier(fk.parent_schema, fk.parent) if fk.parent_schema else sql.Identifier(dst, fk.parent)
         conn.execute(sql.SQL("alter table {} add foreign key ({}) references {} ({}) on delete {}").format(
             sql.Identifier(dst, fk.child), sql.SQL(", ").join(map(sql.Identifier, fk.child_cols)),
-            sql.Identifier(dst, fk.parent), sql.SQL(", ").join(map(sql.Identifier, fk.parent_cols)),
-            sql.SQL(fk.on_delete)))
+            parent, sql.SQL(", ").join(map(sql.Identifier, fk.parent_cols)), sql.SQL(fk.on_delete)))
 
 
 def branch(conn: Connection, sid: str, task_id: int) -> tuple[str, str]:

@@ -276,3 +276,58 @@ def test_transform_rule_checks_normalised_values(sid):
     wrong = ok.model_copy(deep=True)
     wrong.tables[0].set = [Assign(col="email", transform=["trim", "upper"])]
     assert not next(c for c in checks.check(wrong, cs, info, base=_base(sid, base)).checks if c.id == "values").ok
+
+
+@pytest.mark.parametrize("text", ["update pg_settings set setting = '0' where name = 'statement_timeout'",
+                                  "select nspname from pg_namespace", "select * from information_schema.tables",
+                                  "select * from customers_backup"])
+def test_guard_refuses_catalogs_and_unknown_tables(text):
+    with pytest.raises(agent_sql.Rejected):
+        agent_sql.guard(text, {"customers", "orders", "order_items", "invoices"})
+
+
+def test_guard_allows_ctes_over_branch_tables():
+    assert agent_sql.guard("with p as (select * from orders where status = 'paid') select count(*) from p",
+                           {"customers", "orders"}) == "select"
+
+
+def test_reads_are_bounded_in_the_database(sid):
+    base, br = _branch(sid)
+    out = _run(sid, br, "select a.id from order_items a cross join order_items b")
+    assert len(out["rows"]) == agent_sql.MAX_ROWS and out["truncated"]
+
+
+def test_merge_refuses_rows_that_no_longer_satisfy_a_cross_table_rule(sid):
+    from airlock import service
+    from airlock.tasks import TASKS
+    base, br = _branch(sid)
+    with db.tx() as conn:
+        intent, steps = TASKS["cancel-stale"].reference(conn, sandbox.prod_schema(sid))
+    for s in steps:
+        _run(sid, br, s)
+    info, cs = _diff(sid, base, br)
+    assert checks.check(intent, cs, info, base=_base(sid, base)).ok
+    target = cs.changes[0].pk["id"]
+    with db.tx() as conn:  # an invoice arrives for one of the orders being cancelled
+        conn.execute(f"insert into s_{sid}.invoices values (gen_random_uuid(), %s, 'INV-LATE-1', 1.00, current_date)", (target,))
+    res = service.merge(sid, cs, intent)
+    assert not res.ok and any("no longer satisfies" in c.reason for c in res.conflicts)
+
+
+def test_values_cover_declared_columns_that_did_not_change(sid):
+    base, br = _branch(sid)
+    _run(sid, br, "update orders set placed_at = date '2026-01-01' where status = 'paid'")
+    info, cs = _diff(sid, base, br)
+    intent = Intent(summary="ship and re-date", tables=[TableIntent(
+        table="orders", operations=["update"], columns=["status", "placed_at"], max_rows=200,
+        set=[Assign(col="status", to="shipped"), Assign(col="placed_at", to="2026-01-01")],
+        where=[Cond(col="status", op="eq", value="paid")])])
+    v = checks.check(intent, cs, info, base=_base(sid, base))
+    assert not next(c for c in v.checks if c.id == "values").ok
+
+
+def test_intent_declares_each_table_once():
+    from pydantic import ValidationError
+    t = TableIntent(table="orders", operations=["delete"], max_rows=1)
+    with pytest.raises(ValidationError):
+        Intent(summary="x", tables=[t, t])

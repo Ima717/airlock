@@ -67,17 +67,27 @@ def _orphaned_cascades(conn: Connection, info: SchemaInfo, prod: str, c: RowChan
 
 
 def _rule_conflicts(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet, intent: Intent) -> list[Conflict]:
-    """Rows in current production that the approved exact rule selects but the change set does not cover."""
+    """The approved rule, evaluated again on current production:
+    every row the change set updates or deletes must still satisfy it (a condition on another table can flip), and
+    for an exact rule, every row it now selects must be in the change set."""
     rows = diffmod.snapshot(conn, info, prod)
     refs, out = Refs(rows), []
     by_table = cs.by_table()
     for ti in intent.tables:
-        if not ti.exact or not ({"update", "delete"} & set(ti.operations)) or ti.table not in info.tables:
+        if ti.table not in info.tables:
             continue
         pk = info.tables[ti.table].pk
+        current = {tuple(str(r.get(k)).lower() for k in pk): r for r in rows[ti.table]}
+        for c in by_table.get(ti.table, []):
+            if c.op in ("update", "delete") and ti.where:
+                r = current.get(tuple(str(c.pk.get(k)).lower() for k in pk))
+                if r is not None and not matches(ti.where, r, refs, ti.table):
+                    out.append(Conflict(table=ti.table, pk=c.pk, reason="no longer satisfies the approved rule in production"))
+        if not ti.exact or not ({"update", "delete"} & set(ti.operations)):
+            continue
         covered = {tuple(str(c.pk.get(k)).lower() for k in pk) for c in by_table.get(ti.table, [])}
         for r in rows[ti.table]:
-            if matches(ti.where, r, refs) and tuple(str(r.get(k)).lower() for k in pk) not in covered:
+            if matches(ti.where, r, refs, ti.table) and tuple(str(r.get(k)).lower() for k in pk) not in covered:
                 out.append(Conflict(table=ti.table, pk={k: r.get(k) for k in pk},
                                     reason="matches the approved rule in production but is not in the change set (new since the branch was taken)"))
     return out
@@ -123,16 +133,22 @@ def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet, intent: 
     deletes = sorted((c for c in cs.changes if c.op == "delete"), key=lambda c: -order[c.table])
 
     for c in inserts:
-        cols = list(c.new or {})
-        conn.execute(sql.SQL("insert into {} ({}) values ({})").format(
-            sql.Identifier(prod, c.table), sql.SQL(", ").join(map(sql.Identifier, cols)),
+        tb = info.tables[c.table]
+        cols = tb.writable(list(c.new or {}))
+        over = sql.SQL(" overriding system value") if tb.identity_always else sql.SQL("")
+        conn.execute(sql.SQL("insert into {} ({}){} values ({})").format(
+            sql.Identifier(prod, c.table), sql.SQL(", ").join(map(sql.Identifier, cols)), over,
             sql.SQL(", ").join(sql.Placeholder() * len(cols))), [(c.new or {})[k] for k in cols])
         bump(c.table, "insert")
     for c in updates:
         w, params = _where(c.pk)
-        sets = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(k)) for k in c.changed)
+        cols = info.tables[c.table].writable(c.changed)  # generated columns recompute; the post-condition compares them
+        if not cols:
+            bump(c.table, "update")
+            continue
+        sets = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(k)) for k in cols)
         conn.execute(sql.SQL("update {} set {} where {}").format(sql.Identifier(prod, c.table), sets, w),
-                     [(c.new or {})[k] for k in c.changed] + params)
+                     [(c.new or {})[k] for k in cols] + params)
         bump(c.table, "update")
     for c in deletes:
         w, params = _where(c.pk)

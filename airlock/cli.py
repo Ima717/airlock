@@ -26,7 +26,7 @@ from .schema_info import inspect
 
 
 def _conn(dsn: str) -> psycopg.Connection:
-    return psycopg.connect(dsn, row_factory=dict_row)
+    return psycopg.connect(dsn, row_factory=dict_row, autocommit=True)  # each step opens its own transaction
 
 
 def _policy(path: str | None) -> checks.Policy:
@@ -68,6 +68,10 @@ def main(argv: list[str] | None = None) -> int:
 
     with _conn(a.dsn) as conn:
         if a.cmd == "branch":
+            trig = inspect(conn, a.schema).triggers
+            if trig:
+                print(f"refused: tables with user triggers are not supported yet: {', '.join(trig)}", file=sys.stderr)
+                return 2
             with conn.transaction():
                 conn.execute("set transaction isolation level repeatable read")
                 sandbox.clone(conn, a.schema, f"{a.name}_base")
@@ -87,9 +91,13 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "check" or not v.ok:
             return 0 if v.ok else 1
         result = None
+        prod_info = inspect(conn, a.prod)
+        if prod_info.triggers:
+            print(f"refused: tables with user triggers are not supported yet: {', '.join(prod_info.triggers)}", file=sys.stderr)
+            return 2
         try:
             with conn.transaction():
-                result = merge.apply(conn, inspect(conn, a.prod), a.prod, cs, intent)
+                result = merge.apply(conn, prod_info, a.prod, cs, intent)
                 if not result.ok:
                     raise psycopg.Rollback()
         except psycopg.Error as e:

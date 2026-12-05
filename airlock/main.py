@@ -78,6 +78,10 @@ def _ip(request: Request) -> str:
 def _sid(request: Request, response: Response) -> str:
     sid = request.cookies.get(COOKIE)
     if not sid or not sandbox.SID_RX.match(sid):
+        try:  # a new private sandbox costs database space: bounded per visitor address
+            budget.check_rate(_ip(request), settings.sandboxes_per_ip_per_hour, what="new sandboxes")
+        except budget.RateLimited as e:
+            raise HTTPException(429, f"{e}. Enable cookies to keep using your existing sandbox.")
         sid = sandbox.new_sid()
         response.set_cookie(COOKIE, sid, max_age=7200, httponly=True, samesite="lax", secure=request.url.scheme == "https")
     with db.tx() as conn:

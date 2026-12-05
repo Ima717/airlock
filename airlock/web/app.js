@@ -82,14 +82,30 @@ function renderIntent(intent, r) {
   const L = r.labels || {};
   const name = (v) => L[String(v).toLowerCase()] ? esc(L[String(v).toLowerCase()]) : `<code>${esc(v)}</code>`;
   const list = (vals, noun) => `<details><summary>${vals.length} listed ${noun}</summary><ul class="ids">${vals.map((v) => `<li>${name(v)}</li>`).join("")}</ul></details>`;
-  const cond = (w, table) => w.length ? w.map((c) => {
+  const TR = { trim: "trimmed", lower: "lowercased", upper: "uppercased" };
+  const steps = (s) => s.map((x) => TR[x] || esc(x)).join(" and ");
+  const one = (c, table) => {
+    const v = c.value;
     if (c.op === "referenced_by" || c.op === "not_referenced_by") {
-      const [rt, rc] = String(c.value).split(".");
+      const [rt, rc] = String(v).split(".");
       return `${c.op === "not_referenced_by" ? "no" : "some"} row in <code>${esc(rt)}</code> points to it (<code>${esc(rc)}</code>)`;
     }
-    const v = c.value === null || c.value === undefined ? "" : Array.isArray(c.value) ? list(c.value, c.col === "id" ? table : "values") : `<code>${esc(c.value)}</code>`;
-    return `<code>${esc(c.col)}</code> ${OPS[c.op] || esc(c.op)} ${v}`;
-  }).join("<br>") : "<em>any row</em>";
+    if (c.op === "changes_under") return `<code>${esc(c.col)}</code> would change when ${steps(v)}`;
+    if (c.op === "unique_under") return `<code>${esc(c.col)}</code>, ${steps(v)}, matches no other ${esc(table)} row`;
+    if (c.op === "duplicate_under") return `<code>${esc(c.col)}</code>, ${steps(v.transform)}, repeats an earlier row's (the first by ${v.keep_first_by.map(esc).join(", ")} is kept)`;
+    if (c.op === "count_referencing") {
+      const [rt, rc] = String(v.ref).split(".");
+      const n = [v.gte != null ? `at least ${esc(v.gte)}` : "", v.lte != null ? `at most ${esc(v.lte)}` : ""].filter(Boolean).join(" and ");
+      return `${n} <code>${esc(rt)}</code> rows point to it (<code>${esc(rc)}</code>)${(v.where || []).length ? ` where ${(v.where).map((x) => one(x, rt)).join(" and ")}` : ""}`;
+    }
+    if (c.op === "references_where") {
+      const [rt] = String(v.ref).split(".");
+      return `<code>${esc(c.col)}</code> points to a <code>${esc(rt)}</code> row where ${(v.where || []).map((x) => one(x, rt)).join(" and ")}`;
+    }
+    const val = v === null || v === undefined ? "" : Array.isArray(v) ? list(v, c.col === "id" ? table : "values") : `<code>${esc(v)}</code>`;
+    return `<code>${esc(c.col)}</code> ${OPS[c.op] || esc(c.op)} ${val}`;
+  };
+  const cond = (w, table) => w.length ? w.map((c) => one(c, table)).join("<br>") : "<em>any row</em>";
   const rule = (a) => a.any ? `<code>${esc(a.col)}</code> → <em>any value (not constrained)</em>`
     : a.transform ? `<code>${esc(a.col)}</code> → old value, ${a.transform.map((s) => ({ trim: "whitespace trimmed", lower: "lowercased", upper: "uppercased" }[s] || esc(s))).join(", then ")}`
     : a.map ? `<code>${esc(a.col)}</code> → mapped, ${Object.keys(a.map).length} pairs<details><summary>Show the pairs</summary><ul class="ids">${Object.entries(a.map).map(([k, v]) => `<li>${name(k)}<br>→ ${name(v)}</li>`).join("")}</ul></details>`

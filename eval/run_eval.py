@@ -29,7 +29,7 @@ from airlock.model import ChangeSet
 from airlock.schema_info import inspect
 from airlock.tasks import TASKS
 
-from . import guards
+from . import drift, guards
 
 
 def key(cs: ChangeSet) -> set:
@@ -75,6 +75,7 @@ def main() -> None:
     ap.add_argument("--llm", action="store_true", help="include the LLM-reviewer baseline (model calls)")
     ap.add_argument("--llm-seeds", type=int, default=5)
     ap.add_argument("--live", type=int, default=0, help="live-agent runs per task (model calls)")
+    ap.add_argument("--drift-seeds", type=int, default=3, help="seeds for condition D (production drift; no model calls)")
     ap.add_argument("--out", default="eval/results")
     a = ap.parse_args()
 
@@ -189,6 +190,8 @@ def main() -> None:
                 with db.tx() as conn:
                     sandbox.drop_all(conn, sid)
 
+    counter = [run_no + 20000]
+    drift_rows = drift.run(list(TASKS), a.drift_seeds, counter) if a.drift_seeds else []
     report = summarize(cases, live)
     meta = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seconds": round(time.time() - t0, 1),
             "seeds": a.seeds, "llm_seeds": a.llm_seeds if a.llm else 0, "live_per_task": a.live,
@@ -197,8 +200,9 @@ def main() -> None:
             "python": platform.python_version()}
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    (out / f"{stamp}.json").write_text(json.dumps({"meta": meta, "report": report, "cases": cases, "live": live}, indent=1, default=str))
-    md = render(meta, report, live)
+    (out / f"{stamp}.json").write_text(json.dumps({"meta": meta, "report": report, "cases": cases, "live": live, "drift": drift_rows},
+                                                  indent=1, default=str))
+    md = render(meta, report, live) + "\n".join(drift.render(drift_rows)) + "\n"
     (out / f"{stamp}.md").write_text(md)
     (out / "LATEST.md").write_text(md)
     print(md)

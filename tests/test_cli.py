@@ -45,3 +45,32 @@ def test_tables_with_triggers_are_refused(sid):
         with pytest.raises(ValueError, match="triggers"):
             diff.compute(conn, info, prod, prod)
         conn.execute(f"drop trigger touch on {prod}.orders")
+
+
+def test_branch_handles_identity_generated_columns_and_foreign_schemas(tmp_path):
+    from airlock import cli
+    with db.tx() as conn:
+        conn.execute("drop schema if exists cli_ext cascade; drop schema if exists cli_app cascade; "
+                     "drop schema if exists cli_fix cascade; drop schema if exists cli_fix_base cascade")
+        conn.execute("create schema cli_ext; create table cli_ext.users (id int primary key)")
+        conn.execute("insert into cli_ext.users values (1), (2)")
+        conn.execute("""create schema cli_app;
+            create table cli_app.notes (id int generated always as identity primary key,
+                                        user_id int not null references cli_ext.users(id),
+                                        body text not null, body_len int generated always as (length(body)) stored)""")
+        conn.execute("insert into cli_app.notes (user_id, body) values (1, 'Hello '), (2, 'ok')")
+    dsn = settings.database_url
+    assert cli.main(["branch", "--dsn", dsn, "--schema", "cli_app", "--name", "cli_fix"]) == 0
+    with db.tx() as conn:
+        conn.execute("insert into cli_fix.notes (user_id, body) values (2, 'new')")  # identity continues after copied rows
+        conn.execute("update cli_fix.notes set body = trim(body) where id = 1")
+    intent = {"summary": "trim note 1 and add one", "tables": [{"table": "notes", "operations": ["update", "insert"],
+              "columns": ["body", "body_len"], "set": [{"col": "body", "transform": ["trim"]}, {"col": "body_len", "any": True}],
+              "max_rows": 2, "where": [], "exact": False}]}
+    path = tmp_path / "i.json"
+    path.write_text(json.dumps(intent))
+    assert cli.main(["merge", "--dsn", dsn, "--prod", "cli_app", "--base", "cli_fix_base", "--branch", "cli_fix", "--intent", str(path)]) == 0
+    with db.tx() as conn:
+        rows = conn.execute("select id, body, body_len from cli_app.notes order by id").fetchall()
+        conn.execute("drop schema cli_fix cascade; drop schema cli_fix_base cascade; drop schema cli_app cascade; drop schema cli_ext cascade")
+    assert [(r["id"], r["body"], r["body_len"]) for r in rows] == [(1, "Hello", 5), (2, "ok", 2), (3, "new", 3)]

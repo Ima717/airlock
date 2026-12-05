@@ -59,14 +59,14 @@ def ip_hash(ip: str) -> str:
     return hashlib.sha256(("zyrelyx:" + ip).encode()).hexdigest()[:16]
 
 
-def check_rate(ip: str, limit: int | None = None) -> None:
+def check_rate(ip: str, limit: int | None = None, what: str = "live runs") -> None:
     lim = limit if limit is not None else settings.runs_per_ip_per_hour
-    h = ip_hash(ip)
+    h = ip_hash(ip if what == "live runs" else f"{what}:{ip}")
     with tx() as conn:
         conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (h,))
         n = conn.execute(
             "select count(*) as n from core.rate_events where ip_hash = %s and at > now() - interval '1 hour'", (h,)
         ).fetchone()["n"]
         if n >= lim:
-            raise RateLimited(f"limit of {lim} live runs per hour reached")
+            raise RateLimited(f"limit of {lim} {what} per hour reached")
         conn.execute("insert into core.rate_events(ip_hash) values (%s)", (h,))

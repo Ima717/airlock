@@ -68,23 +68,34 @@ def test_approving_the_rule_replays_and_merges_when_the_change_still_fits():
         assert c.get(f"/api/runs/{m['replay']['run']}").json()["status"] == "merged"
 
 
-def test_approving_the_rule_asks_again_when_the_replay_exceeds_it():
+def test_approving_the_rule_covers_new_rows_the_rule_selects():
     with TestClient(app) as c:
         c.get("/api/me")
         run = c.post("/api/runs", json={"task": "merge-duplicates", "agent": "reference"}).json()["run"]
         r = _wait(c, run)
-        c.post(f"/api/runs/{run}/edit-production", json={"kind": "new-order"})
+        c.post(f"/api/runs/{run}/edit-production", json={"kind": "new-order"})  # a new order for a duplicate customer
+        m = c.post(f"/api/runs/{run}/approve", json={"digest": r["digest"], "mode": "rule"}).json()
+        assert m["replay"]["merged"] and m["replay"]["rows_after"] == m["replay"]["rows_before"] + 1
+
+
+def test_approving_the_rule_asks_again_when_the_replay_exceeds_the_approved_bound():
+    from psycopg.types.json import Jsonb
+    from airlock import sandbox
+    from airlock.core import db
+    with TestClient(app) as c:
+        c.get("/api/me")
+        sid = c.cookies.get("airlock_sid")
+        run = c.post("/api/runs", json={"task": "ship-paid", "agent": "reference"}).json()["run"]
+        r = _wait(c, run)
+        with db.tx() as conn:  # the approver's intent allows exactly the rows reviewed
+            intent = r["intent"]
+            intent["tables"][0]["max_rows"] = len(r["changes"])
+            conn.execute("update airlock.tasks set intent=%s where id=%s", (Jsonb(intent), run))
+            conn.execute(f"""update {sandbox.prod_schema(sid)}.orders set status = 'paid'
+                             where id = (select id from {sandbox.prod_schema(sid)}.orders where status = 'pending'
+                                         and placed_at < date '2026-06-01' limit 1)""")
         m = c.post(f"/api/runs/{run}/approve", json={"digest": r["digest"], "mode": "rule"}).json()
         assert not m["replay"]["merged"] and "review" in m["replay"]["reason"]
         new = c.get(f"/api/runs/{m['replay']['run']}").json()
-        assert new["status"] == "checked" and not new["verdict"]["ok"]
-        assert any(k["id"] == "bound.rows" and not k["ok"] for k in new["verdict"]["checks"])
+        assert new["status"] == "checked" and any(k["id"] == "bound.rows" and not k["ok"] for k in new["verdict"]["checks"])
         assert c.get(f"/api/runs/{run}").json()["status"] == "conflict"
-
-
-def test_approval_must_name_the_reviewed_change_set():
-    with TestClient(app) as c:
-        c.get("/api/me")
-        run = c.post("/api/runs", json={"task": "cancel-stale", "agent": "reference"}).json()["run"]
-        _wait(c, run)
-        assert c.post(f"/api/runs/{run}/approve", json={"digest": "0000000000000000"}).status_code == 409

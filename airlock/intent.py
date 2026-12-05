@@ -18,15 +18,44 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 CondOp = Literal["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "not_null", "like", "ilike",
-                 "referenced_by", "not_referenced_by"]
+                 "referenced_by", "not_referenced_by", "count_referencing", "references_where",
+                 "changes_under", "unique_under", "duplicate_under"]
+Transform = Literal["trim", "lower", "upper"]
+
+COND_HELP = (
+    "Literal value; a list for in/not_in; omitted for is_null/not_null. "
+    "referenced_by / not_referenced_by: 'table.column' of a column in another table that points at this column (e.g. 'invoices.order_id'). "
+    "count_referencing: {\"ref\": \"orders.customer_id\", \"where\": [conditions on those rows], \"gte\": 3} (and/or \"lte\"): "
+    "how many rows of another table point at this row. "
+    "references_where: {\"ref\": \"customers.id\", \"where\": [conditions]}: the row this column points at satisfies the conditions. "
+    "changes_under: [\"trim\", \"lower\"]: applying these to the value would change it. "
+    "unique_under: [\"trim\", \"lower\"]: no other row of this table has the same value after applying them. "
+    "duplicate_under: {\"transform\": [\"trim\", \"lower\"], \"keep_first_by\": [\"created_at\", \"id\"]}: another row has the same "
+    "value after the transforms and comes first in that order (this row is a later duplicate).")
 
 
 class Cond(BaseModel):
     col: str = Field(description="Column name")
     op: CondOp
-    value: Any = Field(default=None, description=(
-        "Literal value; a list for in/not_in; omitted for is_null/not_null; for referenced_by/not_referenced_by, "
-        "'table.column' naming the column in another table that points at this column (e.g. 'invoices.order_id')"))
+    value: Any = Field(default=None, description=COND_HELP)
+
+    @model_validator(mode="after")
+    def _shape(self):
+        v = self.value
+        if self.op in ("changes_under", "unique_under"):
+            if not (isinstance(v, list) and v and all(s in ("trim", "lower", "upper") for s in v)):
+                raise ValueError(f"{self.op} needs a list of transforms from trim, lower, upper")
+        elif self.op == "duplicate_under":
+            if not (isinstance(v, dict) and isinstance(v.get("transform"), list) and isinstance(v.get("keep_first_by"), list) and v["keep_first_by"]):
+                raise ValueError("duplicate_under needs {transform: [...], keep_first_by: [columns]}")
+        elif self.op in ("count_referencing", "references_where"):
+            if not (isinstance(v, dict) and "." in str(v.get("ref", ""))):
+                raise ValueError(f"{self.op} needs {{ref: 'table.column', where: [...]}}")
+            for w in v.get("where") or []:
+                Cond.model_validate(w)
+            if self.op == "count_referencing" and v.get("gte") is None and v.get("lte") is None:
+                raise ValueError("count_referencing needs gte and/or lte")
+        return self
 
 
 class Assign(BaseModel):
@@ -78,6 +107,14 @@ class Intent(BaseModel):
     summary: str = Field(max_length=400)
     tables: list[TableIntent] = Field(min_length=1)
 
+    @model_validator(mode="after")
+    def _one_entry_per_table(self):
+        names = [t.table for t in self.tables]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ValueError(f"declare each table once (repeated: {dup})")
+        return self
+
     def for_table(self, name: str) -> TableIntent | None:
         return next((t for t in self.tables if t.table == name), None)
 
@@ -85,11 +122,21 @@ class Intent(BaseModel):
 UUID_RX = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
+NUM_RX = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
+
+
 def _num(v: Any) -> Decimal | None:
+    """Numbers compare as numbers; text compares as numbers only when written canonically,
+    so '02134' (a postcode) never equals 2134, while '247.50' equals 247.5."""
     if isinstance(v, bool) or v is None:
         return None
+    if isinstance(v, (int, float, Decimal)):
+        return Decimal(str(v))
+    s = str(v)
+    if not NUM_RX.match(s):
+        return None
     try:
-        return Decimal(str(v).strip())
+        return Decimal(s)
     except (InvalidOperation, ValueError):
         return None
 
@@ -111,12 +158,61 @@ def _like(value: str, pattern: str, ci: bool) -> bool:
     return re.match(rx, value, (re.IGNORECASE if ci else 0) | re.DOTALL) is not None
 
 
+def apply_transforms(v: Any, steps: list[str]) -> Any:
+    if v is None:
+        return None
+    s = str(v)
+    for step in steps:
+        s = s.strip() if step == "trim" else s.lower() if step == "lower" else s.upper()
+    return s
+
+
 class Refs:
-    """Lookups for referenced_by conditions: the set of values in table.column, from a given state (base or production)."""
+    """Lookups for conditions about other rows, over one state of the data (the base copy or production)."""
 
     def __init__(self, rows: dict[str, list[dict[str, Any]]] | None = None) -> None:
         self._rows = rows or {}
         self._cache: dict[str, set[str]] = {}
+        self._memo: dict[str, Any] = {}
+
+    def rows(self, table: str) -> list[dict[str, Any]] | None:
+        return self._rows.get(table)
+
+    def groups(self, table: str, col: str, steps: list[str]) -> dict[Any, list[dict[str, Any]]] | None:
+        k = f"g|{table}|{col}|{steps}"
+        if k not in self._memo:
+            rows = self.rows(table)
+            if rows is None:
+                return None
+            g: dict[Any, list[dict[str, Any]]] = {}
+            for r in rows:
+                if r.get(col) is not None:
+                    g.setdefault(apply_transforms(r.get(col), steps), []).append(r)
+            self._memo[k] = g
+        return self._memo[k]
+
+    def counts(self, ref: str, where: list["Cond"]) -> dict[str, int] | None:
+        k = f"c|{ref}|{[w.model_dump_json() for w in where]}"
+        if k not in self._memo:
+            table, _, col = ref.partition(".")
+            rows = self.rows(table)
+            if rows is None:
+                return None
+            c: dict[str, int] = {}
+            for r in rows:
+                if r.get(col) is not None and matches(where, r, self, table):
+                    c[_key(r.get(col))] = c.get(_key(r.get(col)), 0) + 1
+            self._memo[k] = c
+        return self._memo[k]
+
+    def lookup(self, ref: str, value: Any) -> dict[str, Any] | None:
+        table, _, col = ref.partition(".")
+        k = f"l|{ref}"
+        if k not in self._memo:
+            rows = self.rows(table)
+            self._memo[k] = None if rows is None else {_key(r.get(col)): r for r in rows if r.get(col) is not None}
+        idx = self._memo[k]
+        return None if idx is None else idx.get(_key(value), {})
 
     def values(self, ref: str) -> set[str] | None:
         if ref not in self._cache:
@@ -132,12 +228,45 @@ def _key(v: Any) -> str:
     return s.lower() if UUID_RX.match(s) else s
 
 
-def holds(cond: Cond, row: dict[str, Any], refs: Refs | None = None) -> bool:
+def _order_key(r: dict[str, Any], cols: list[str]) -> tuple:
+    return tuple((r.get(c) is None, str(r.get(c))) for c in cols)
+
+
+def holds(cond: Cond, row: dict[str, Any], refs: Refs | None = None, table: str | None = None) -> bool:
+    """Unknown tables or missing state make a condition false: a rule is never silently true."""
     if cond.col not in row:
         return False
     v = row[cond.col]
+    refs = refs or Refs()
+    if cond.op == "changes_under":
+        return v is not None and apply_transforms(v, cond.value) != str(v)
+    if cond.op in ("unique_under", "duplicate_under"):
+        steps = cond.value if cond.op == "unique_under" else cond.value["transform"]
+        g = refs.groups(table or "", cond.col, steps) if table else None
+        if g is None or v is None:
+            return False
+        same_group = g.get(apply_transforms(v, steps), [])
+        others = [r for r in same_group if r is not row and r != row]
+        if cond.op == "unique_under":
+            return not others
+        order = cond.value["keep_first_by"]
+        return any(_order_key(r, order) < _order_key(row, order) for r in others)
+    if cond.op == "count_referencing":
+        where = [Cond.model_validate(w) for w in cond.value.get("where") or []]
+        c = refs.counts(cond.value["ref"], where)
+        if c is None or v is None:
+            return False
+        n = c.get(_key(v), 0)
+        lo, hi = cond.value.get("gte"), cond.value.get("lte")
+        return (lo is None or n >= int(lo)) and (hi is None or n <= int(hi))
+    if cond.op == "references_where":
+        target = refs.lookup(cond.value["ref"], v) if v is not None else None
+        if not target:
+            return False
+        where = [Cond.model_validate(w) for w in cond.value.get("where") or []]
+        return matches(where, target, refs, cond.value["ref"].partition(".")[0])
     if cond.op in ("referenced_by", "not_referenced_by"):
-        vals = (refs or Refs()).values(cond.value)
+        vals = refs.values(cond.value)
         if vals is None:
             return False  # unknown reference: never silently true
         hit = v is not None and _key(v) in vals
@@ -163,8 +292,8 @@ def holds(cond: Cond, row: dict[str, Any], refs: Refs | None = None) -> bool:
         return False
 
 
-def matches(where: list[Cond], row: dict[str, Any], refs: Refs | None = None) -> bool:
-    return all(holds(c, row, refs) for c in where)
+def matches(where: list[Cond], row: dict[str, Any], refs: Refs | None = None, table: str | None = None) -> bool:
+    return all(holds(c, row, refs, table) for c in where)
 
 
 def same(a: Any, b: Any) -> bool:
@@ -184,12 +313,7 @@ def expected(rule: Assign, old: Any) -> tuple[bool, Any]:
                 return True, v
         return True, _MISSING
     if rule.transform is not None:
-        if old is None:
-            return True, None
-        v = str(old)
-        for step in rule.transform:
-            v = v.strip() if step == "trim" else v.lower() if step == "lower" else v.upper()
-        return True, v
+        return True, apply_transforms(old, rule.transform)
     return True, rule.to
 
 

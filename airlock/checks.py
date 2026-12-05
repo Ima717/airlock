@@ -64,10 +64,15 @@ def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy
                 for c in t.columns + [w.col for w in t.where] + [a.col for a in t.set] if c not in info.tables[t.table].columns]
     for t in intent.tables:
         for w in t.where:
-            if w.op in ("referenced_by", "not_referenced_by"):
-                rt, _, rc = str(w.value).partition(".")
+            ref = w.value if w.op in ("referenced_by", "not_referenced_by") else (
+                w.value.get("ref") if w.op in ("count_referencing", "references_where") else None)
+            if ref is not None:
+                rt, _, rc = str(ref).partition(".")
                 if rt not in info.tables or rc not in info.tables[rt].columns:
-                    bad_cols.append(f"{w.value} (in {t.table}.{w.col} {w.op})")
+                    bad_cols.append(f"{ref} (in {t.table}.{w.col} {w.op})")
+            if w.op == "duplicate_under":
+                cols = info.tables[t.table].columns if t.table in info.tables else []
+                bad_cols += [f"{t.table}.{c} (in duplicate_under)" for c in w.value["keep_first_by"] if c not in cols]
     out.append(Check(id="intent.valid", ok=not (bad_names or bad_cols), title="Intent refers to real tables and columns",
                      detail="ok" if not (bad_names or bad_cols) else f"Unknown: {', '.join(bad_names + bad_cols)}"))
 
@@ -95,7 +100,7 @@ def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy
             continue
         op_bad += [c for c in rows if c.op not in ti.operations]
         col_bad += [c for c in rows if c.op == "update" and not set(c.changed) <= set(ti.columns)]
-        pred_bad += [c for c in rows if ti.where and not matches(ti.where, c.target() or {}, refs)]
+        pred_bad += [c for c in rows if ti.where and not matches(ti.where, c.target() or {}, refs, t)]
         if len(rows) > ti.max_rows:
             bound_bad.append(f"{t}: {len(rows)} > {ti.max_rows}")
     out.append(Check(id="scope.operations", ok=not op_bad, title="Only declared operations",
@@ -118,7 +123,10 @@ def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy
         if ti is None:
             continue
         for c in rows:
-            cols = c.changed if c.op == "update" else ([a.col for a in ti.set] if c.op == "insert" else [])
+            # Every column with a declared rule, changed or not: "status becomes shipped" fails if status stayed "paid".
+            # Inserts have no old value, so only constant rules apply to them.
+            cols = sorted(set(c.changed) | {a.col for a in ti.set}) if c.op == "update" else (
+                [a.col for a in ti.set if a.kind() == "to"] if c.op == "insert" else [])
             for col in cols:
                 rule = ti.rule(col)
                 if rule is None:
@@ -151,7 +159,7 @@ def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy
         pk = info.tables[ti.table].pk
         done = {tuple(str(c.pk.get(k)).lower() for k in pk) for c in by_table.get(ti.table, []) if c.op in ti.operations and c.op != "insert"}
         for r in base[ti.table]:
-            if matches(ti.where, r, refs) and tuple(str(r.get(k)).lower() for k in pk) not in done:
+            if matches(ti.where, r, refs, ti.table) and tuple(str(r.get(k)).lower() for k in pk) not in done:
                 missing.append({"table": ti.table, "op": "missing", "pk": {k: r.get(k) for k in pk}, "changed": [], "row": r})
     out.append(Check(id="scope.complete", ok=not (missing or no_base), title="Every row the condition selects was changed",
                      detail=("ok" if not (missing or no_base) else
