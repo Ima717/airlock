@@ -83,7 +83,7 @@ Latest full run ([CI run 47524904862](https://github.com/Ima717/airlock/actions/
 | Time and model cost per check (median) | 3 ms, $0 | | | | 2.3 s, $0.017 | |
 
 What this shows, and what it does not:
-- **Static limits miss what stays under the cap.** Omissions, wrong values and an extra column pass every cap, including the oracle.
+- **Static limits miss what stays under the cap.** Omissions, a wrong status value and an extra column passed every cap, including the oracle, on every seed.
 - **Given a correct intent, Airlock caught every fault, with no false blocks.** The intent in condition A is the reference intent and lists the exact rows, so this measures an agent that understood the task and executed it wrongly.
 - **The LLM reviewer is strong but not exact.** It caught 54 of 57 faults and wrongly blocked 2 of 15 correct changes. It missed all three cases of the `trim()`-and-tab omission, which Airlock catches because it compares rows, not reasoning. Combined, the two caught 57 of 57.
 - **When the agent misreads the task, the reviewer is the better guard (C).** Airlock catches only what the policies cover (21%). The reviewer judges the SQL against the task text and caught 95%. The two are complementary: deterministic checks of what happened against what was approved, and a model reading what was asked.
