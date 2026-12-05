@@ -16,7 +16,8 @@ _pool: ConnectionPool | None = None
 def pool() -> ConnectionPool:
     global _pool
     if _pool is None:
-        _pool = ConnectionPool(settings.database_url, min_size=1, max_size=8, kwargs={"row_factory": dict_row, "autocommit": False}, open=True)
+        _pool = ConnectionPool(settings.database_url, min_size=1, max_size=8, timeout=8,
+                               kwargs={"row_factory": dict_row, "autocommit": False, "connect_timeout": 5}, open=True)
     return _pool
 
 

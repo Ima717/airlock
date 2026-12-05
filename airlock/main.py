@@ -44,11 +44,25 @@ def _janitor() -> None:
             log.exception("janitor")
 
 
+def _migrate_until_ready() -> None:
+    """Start serving even if the database is unreachable; /healthz reports it, and this keeps retrying."""
+    delay = 2.0
+    while True:
+        try:
+            db.migrate()
+            with db.tx() as conn:
+                sandbox.migrate(conn)
+            log.info("database ready")
+            return
+        except Exception as e:
+            log.warning("database not ready (%s); retrying in %.0fs", type(e).__name__, delay)
+            time.sleep(delay)
+            delay = min(delay * 2, 60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    db.migrate()
-    with db.tx() as conn:
-        sandbox.migrate(conn)
+    threading.Thread(target=_migrate_until_ready, daemon=True).start()
     threading.Thread(target=_janitor, daemon=True).start()
     yield
 
