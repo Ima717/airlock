@@ -5,3 +5,4 @@ psycopg[binary]==3.2.*
 psycopg-pool==3.2.*
 anthropic>=0.75
 sqlglot==30.*
+mcp>=2,<3

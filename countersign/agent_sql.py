@@ -90,8 +90,10 @@ def drop_role(conn: Connection, sid: str) -> None:
         conn.execute(sql.SQL("drop role {}").format(sql.Identifier(role)))
 
 
-def run(conn: Connection, sid: str, branch_schema: str, text: str, timeout_ms: int = 2000) -> dict[str, Any]:
-    """Execute one guarded statement on the branch, inside a savepoint. Returns rows (for SELECT) and rowcount."""
+def run(conn: Connection, sid: str | None, branch_schema: str, text: str, timeout_ms: int = 2000) -> dict[str, Any]:
+    """Execute one guarded statement on the branch, inside a savepoint. Returns rows (for SELECT) and rowcount.
+    With a `sid` the statement runs under that visitor's role; without one (the local MCP server on your own
+    database) the parser guard, the pinned search path and the timeout still apply."""
     tables = {r["relname"] for r in conn.execute(
         "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = %s and c.relkind = 'r'",
         (branch_schema,)).fetchall()}
@@ -103,11 +105,13 @@ def run(conn: Connection, sid: str, branch_schema: str, text: str, timeout_ms: i
         # pg_temp listed last so a temporary table can never shadow a branch table.
         conn.execute(sql.SQL("set local search_path = {}, pg_temp").format(sql.Identifier(branch_schema)))
         conn.execute(sql.SQL("set local statement_timeout = {}").format(sql.Literal(timeout_ms)))
-        conn.execute(sql.SQL("set local role {}").format(sql.Identifier(role_name(sid))))
+        if sid:
+            conn.execute(sql.SQL("set local role {}").format(sql.Identifier(role_name(sid))))
         cur = conn.execute(text)
         fetched = cur.fetchall() if cur.description else []
         rows = [jsonable(dict(r)) for r in fetched[:MAX_ROWS]]
         out = {"kind": kind, "rowcount": cur.rowcount if not cur.description else len(rows), "rows": rows,
                "truncated": len(fetched) > MAX_ROWS}
-        conn.execute("reset role")
+        if sid:
+            conn.execute("reset role")
     return out

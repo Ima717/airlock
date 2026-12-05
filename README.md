@@ -67,6 +67,14 @@ python -m countersign.cli drop   --dsn "$DATABASE_URL" --name fix1
 ```
 `check` and `merge` exit with status 1 when the change does not conform, so they fit a CI job. Policies (protected tables and columns, a ceiling) come from `--policy policy.json`.
 
+## Use it from Claude Code, Cursor or any MCP client
+`countersign.mcp_server` gives an agent five tools on your own Postgres: `start_task` (branch the schema), `query`, `declare_intent`, `execute` and `check`. There is deliberately no merge tool: when `check` passes, it prints the command a person runs to review and merge, so the agent's declaration is always countersigned by someone else.
+```json
+{"mcpServers": {"countersign": {"command": "python", "args": ["-m", "countersign.mcp_server"],
+  "env": {"COUNTERSIGN_DSN": "postgresql://user:password@host:5432/db", "COUNTERSIGN_SCHEMA": "public"}}}}
+```
+The same guard applies (one statement, only the branch's own tables, a statement timeout); on your own database there is no per-visitor role, so give the server a database user that can create schemas but should not otherwise write to production.
+
 ## Evaluation
 `eval/run_eval.py` injects faults into the agent's SQL and measures each guard; the `eval` workflow runs it in public CI with real model calls and commits the results to [`eval/results/LATEST.md`](eval/results/LATEST.md).
 - **Tasks and faults:** 5 tasks on the synthetic CRM, 19 faults written as realistic one-line mistakes: widened conditions, omissions (a narrowed date, `trim()` that misses a tab, a strict boundary), wrong values, an inverted `EXISTS`, delete instead of update, an extra column, and statement order that triggers a cascade. A fault counts only on seeds where its change differs from the reference.
@@ -122,7 +130,7 @@ Per-visitor sandboxes (schema per visitor, 2-hour expiry, oldest evicted beyond 
 ```bash
 pip install -r requirements-dev.txt
 export DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres
-pytest -q                                   # 91 tests, no model calls
+pytest -q                                   # 93 tests, no model calls
 uvicorn countersign.main:app --port 8080        # set ANTHROPIC_API_KEY for the live agent
 python -m eval.run_eval --seeds 10          # the evaluation without model calls
 ```
@@ -135,4 +143,4 @@ Deployment: every push to `main` runs tests and a secret scan; on success GitHub
 - **Countersign's part:** the agent proposes, before writing, a row-and-value rule for the data change (readable conditions over related rows, exact scope, value rules); a person approves that rule, not a snapshot of rows; code checks the real row diff against it, cascades, omissions and wrong values included; at merge the same rule is evaluated on current production, and *approve the rule* replays the change and merges without asking again only while it still fits. The evaluation measures this against static limits, an LLM reviewer and row-bound approval, including the cases where Countersign is not the better guard.
 
 ## Credits
-FastAPI, Uvicorn, Pydantic, psycopg 3 and psycopg-pool, sqlglot, the Anthropic Python SDK and Claude models, PostgreSQL (Supabase), Fly.io, GitHub Actions, gitleaks. Fonts: Atkinson Hyperlegible (Braille Institute) and JetBrains Mono, via Google Fonts. Built with Claude as a coding assistant. All demo data is synthetic. Licence: MIT.
+FastAPI, Uvicorn, Pydantic, psycopg 3 and psycopg-pool, sqlglot, the MCP Python SDK, the Anthropic Python SDK and Claude models, PostgreSQL (Supabase), Fly.io, GitHub Actions, gitleaks. Fonts: Atkinson Hyperlegible (Braille Institute) and JetBrains Mono, via Google Fonts. Built with Claude as a coding assistant. All demo data is synthetic. Licence: MIT.

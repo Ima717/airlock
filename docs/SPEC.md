@@ -61,5 +61,5 @@ Task tabs, then run buttons (live, fault-injected, reference). Three panels: Dec
 ## Command line
 `python -m countersign.cli branch | check | merge | drop` on any Postgres schema whose tables have primary keys and no user triggers; identity and stored generated columns and foreign keys into other schemas are handled; policies from a JSON file.
 
-## Stretch (cut first)
-MCP server exposing the tools.
+## MCP server
+`python -m countersign.mcp_server` (stdio): start_task, query, declare_intent, execute, check on any Postgres schema. No merge tool: `check` prints the merge command for a person. Task state (intent, writes) is kept in `~/.countersign`.
