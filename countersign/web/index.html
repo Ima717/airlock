@@ -94,12 +94,15 @@
       <div class="node" data-i="2"><span>Check</span></div>
       <div class="node" data-i="3"><span>Countersign</span></div>
     </div>
+    <div class="steps-wrap">
+    <div class="rail" aria-hidden="true"><div class="rail-lit" id="rail-lit"></div></div>
     <ol class="steps-4">
       <li data-i="0"><h3>The agent signs</h3><p>Before any write, it declares the change as rules: which rows (including rules about related rows, like "has no invoice"), that every one of them changes, and what each column becomes.</p></li>
       <li data-i="1"><h3>It works on a branch</h3><p>A private copy of the tables. Its SQL passes a parser guard and runs under a database role that can see nothing else.</p></li>
       <li data-i="2"><h3>Code checks every row</h3><p>A row-by-row diff against the rules: tables, operations, values, rows left out, cascades it never wrote. Failures name the rows and go back to the agent.</p></li>
       <li data-i="3"><h3>You countersign the rule</h3><p>The merge re-checks the rule on current production and applies exactly the checked change. If production moved, it is replayed and merged only while it still fits.</p></li>
     </ol>
+    </div>
   </div>
 </section>
 

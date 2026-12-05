@@ -149,7 +149,14 @@
       card.style.setProperty("--my", `${e.clientY - r.top}px`);
     }));
 
-    if (reduce || !gsap || !ScrollTrigger) { d.classList.remove("anim"); d.classList.add("ready", "no-pin"); return; }
+    if (reduce || !gsap || !ScrollTrigger) {
+      d.classList.remove("anim"); d.classList.add("ready", "no-pin");
+      /* Still draw the phone rail, fully lit, between the first and last circle. */
+      const steps = [...document.querySelectorAll(".steps-4 li")], rail = document.querySelector(".rail");
+      const place = () => { if (!rail || !steps.length) return; rail.style.top = `${steps[0].offsetTop + 42}px`; rail.style.height = `${steps[steps.length - 1].offsetTop - steps[0].offsetTop}px`; };
+      place(); addEventListener("resize", place);
+      return;
+    }
     gsap.registerPlugin(ScrollTrigger);
     if (SplitText) gsap.registerPlugin(SplitText);
 
@@ -251,7 +258,26 @@
         onUpdate: (s) => set(gsap.utils.clamp(0, 1, (s.progress - 0.06) / 0.82)) });
       return () => set(1);
     });
-    mm.add("(max-width: 900px)", () => { d.classList.add("no-pin"); return () => d.classList.remove("no-pin"); });
+    /* On phones the same steps sit on a vertical rail: it fills as you scroll and each circle lights as it passes. */
+    mm.add("(max-width: 900px)", () => {
+      const wrap = document.querySelector(".steps-wrap");
+      const rail = wrap.querySelector(".rail"), lit = document.getElementById("rail-lit");
+      const steps = [...wrap.querySelectorAll(".steps-4 li")];
+      const C = 42; /* circle centre, from the top of each card */
+      const layout = () => {
+        const first = steps[0], last = steps[steps.length - 1];
+        rail.style.top = `${first.offsetTop + C}px`;
+        rail.style.height = `${last.offsetTop - first.offsetTop}px`;
+      };
+      const update = () => {
+        const line = innerHeight * 0.62, r = rail.getBoundingClientRect();
+        lit.style.setProperty("--p", (r.height ? gsap.utils.clamp(0, 1, (line - r.top) / r.height) : 0).toFixed(4));
+        steps.forEach((s) => s.classList.toggle("on", s.getBoundingClientRect().top + C <= line));
+      };
+      layout(); update();
+      ScrollTrigger.create({ trigger: wrap, start: "top bottom", end: "bottom top", onUpdate: update, onRefresh: () => { layout(); update(); } });
+      return () => { steps.forEach((s) => s.classList.remove("on")); rail.style.height = "0px"; };
+    });
 
     /* The console tilts up into place. */
     gsap.fromTo(".console", { y: 90, rotateX: 14, opacity: 0.35, transformPerspective: 1800, transformOrigin: "50% 0%" },
