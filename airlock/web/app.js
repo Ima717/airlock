@@ -91,6 +91,7 @@ function renderIntent(intent, r) {
     return `<code>${esc(c.col)}</code> ${OPS[c.op] || esc(c.op)} ${v}`;
   }).join("<br>") : "<em>any row</em>";
   const rule = (a) => a.any ? `<code>${esc(a.col)}</code> → <em>any value (not constrained)</em>`
+    : a.transform ? `<code>${esc(a.col)}</code> → old value, ${a.transform.map((s) => ({ trim: "whitespace trimmed", lower: "lowercased", upper: "uppercased" }[s] || esc(s))).join(", then ")}`
     : a.map ? `<code>${esc(a.col)}</code> → mapped, ${Object.keys(a.map).length} pairs<details><summary>Show the pairs</summary><ul class="ids">${Object.entries(a.map).map(([k, v]) => `<li>${name(k)}<br>→ ${name(v)}</li>`).join("")}</ul></details>`
     : `<code>${esc(a.col)}</code> → <code>${esc(a.to === null ? "NULL" : a.to)}</code>`;
   $("#intent").innerHTML = `<p class="summary">“${esc(intent.summary)}”</p>` + intent.tables.map((t) => `
@@ -136,6 +137,10 @@ function renderVerdict(r) {
   $("#approve").hidden = !v.ok; document.querySelector(".actions .rule").hidden = !v.ok;
   $("#retry").hidden = !(r.agent === "live" && !v.ok);
   $("#concurrency").hidden = !(open && v.ok);
+  const ch = r.changes || [];
+  $("#edit-row").hidden = !ch.some((c) => c.table === "orders" && c.op !== "insert");
+  $("#new-order").hidden = !ch.some((c) => c.table === "customers" && c.op === "delete");
+  if ($("#edit-row").hidden && $("#new-order").hidden) $("#concurrency").hidden = true;
   renderMerge(r);
 }
 

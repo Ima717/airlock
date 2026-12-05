@@ -35,18 +35,19 @@ class Assign(BaseModel):
     col: str
     to: Any = Field(default=None, description="Constant new value; used when neither map nor any is given (null means set to NULL)")
     map: dict[str, Any] | None = Field(default=None, description="Old value of this column -> new value")
+    transform: list[Literal["trim", "lower", "upper"]] | None = Field(
+        default=None, description="New value = old value with these applied in order (trim removes all surrounding whitespace)")
     any: bool = Field(default=False, description="True: the new value is not constrained (shown to the approver)")
 
     @model_validator(mode="after")
     def _one(self):
-        if self.map is not None and self.any:
-            raise ValueError(f"set rule for {self.col}: give a map or any, not both")
-        if (self.map is not None or self.any) and self.to is not None:
-            raise ValueError(f"set rule for {self.col}: give exactly one of to, map, any")
+        given = (self.map is not None) + bool(self.any) + (self.transform is not None)
+        if given > 1 or (given and self.to is not None):
+            raise ValueError(f"set rule for {self.col}: give exactly one of to, map, transform, any")
         return self
 
     def kind(self) -> str:
-        return "map" if self.map is not None else "any" if self.any else "to"
+        return "map" if self.map is not None else "transform" if self.transform is not None else "any" if self.any else "to"
 
 
 class TableIntent(BaseModel):
@@ -182,6 +183,13 @@ def expected(rule: Assign, old: Any) -> tuple[bool, Any]:
             if same(k, old):
                 return True, v
         return True, _MISSING
+    if rule.transform is not None:
+        if old is None:
+            return True, None
+        v = str(old)
+        for step in rule.transform:
+            v = v.strip() if step == "trim" else v.lower() if step == "lower" else v.upper()
+        return True, v
     return True, rule.to
 
 

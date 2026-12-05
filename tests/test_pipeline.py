@@ -263,3 +263,16 @@ def test_merge_turns_database_errors_into_conflicts(sid):
                                               "status": "paid", "total": "1.00", "placed_at": "2026-01-01T00:00:00"})])
     res = service.merge(sid, bogus)
     assert not res.ok and res.conflicts and "refused" in res.conflicts[0].reason
+
+
+def test_transform_rule_checks_normalised_values(sid):
+    from airlock.intent import Assign
+    base, br = _branch(sid)
+    _run(sid, br, "update customers set email = lower(trim(email)) where email <> lower(trim(email)) and name = 'Noah Weber'")
+    info, cs = _diff(sid, base, br)
+    ok = Intent(summary="normalise", tables=[TableIntent(table="customers", operations=["update"], columns=["email"], max_rows=5,
+                set=[Assign(col="email", transform=["trim", "lower"])], where=[Cond(col="name", op="eq", value="Noah Weber")])])
+    assert checks.check(ok, cs, info, base=_base(sid, base)).ok
+    wrong = ok.model_copy(deep=True)
+    wrong.tables[0].set = [Assign(col="email", transform=["trim", "upper"])]
+    assert not next(c for c in checks.check(wrong, cs, info, base=_base(sid, base)).checks if c.id == "values").ok
