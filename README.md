@@ -73,7 +73,25 @@ python -m airlock.cli drop   --dsn "$DATABASE_URL" --name fix1
 - **Conditions:** A, the reference intent with faulty SQL (the intent lists the exact rows, so this measures an agent that understood the task and executed it wrongly); R, reference solutions (false blocks); C, faulty SQL with an intent rebuilt to match it (an agent that misread the task); L, the live agent declaring its own intent, compared with the reference change set.
 - **Baselines:** static merge limits like the ones branch tools offer (table and operation allowlist plus a row cap at four values, one of them the oracle count), an LLM reviewer given the task, the schema with its cascade rules, the SQL and the row diff (it never sees the intent, so its C verdict is its A verdict), and Airlock and the reviewer combined.
 
-RESULTS_PLACEHOLDER
+Latest full run ([CI run 47524904862](https://github.com/Ima717/airlock/actions/runs/47524904862), commit c940e8c; 10 seeds, 19 task-and-fault pairs; reviewer on 3 seeds; Claude Sonnet 5.5):
+
+| | Airlock | Row cap = reference (oracle) | Row cap 1.5× | Row cap 50 or 200 | LLM reviewer | Airlock + reviewer |
+|---|---|---|---|---|---|---|
+| Faulty changes blocked (A) | 190/190 | 116/190 | 87/190 | 40/190 | 54/57 | 57/57 |
+| Correct changes wrongly blocked (R) | 0/50 | 0/50 | 0/50 | 0/50 | 2/15 | 2/15 |
+| Misread task, matching intent, blocked (C) | 40/190 | 116/190 | 87/190 | 40/190 | 54/57 | 54/57 |
+| Time and model cost per check (median) | 3 ms, $0 | | | | 2.3 s, $0.017 | |
+
+What this shows, and what it does not:
+- **Static limits miss what stays under the cap.** Omissions, wrong values and an extra column pass every cap, including the oracle.
+- **Given a correct intent, Airlock caught every fault, with no false blocks.** The intent in condition A is the reference intent and lists the exact rows, so this measures an agent that understood the task and executed it wrongly.
+- **The LLM reviewer is strong but not exact.** It caught 54 of 57 faults and wrongly blocked 2 of 15 correct changes. It missed all three cases of the `trim()`-and-tab omission, which Airlock catches because it compares rows, not reasoning. Combined, the two caught 57 of 57.
+- **When the agent misreads the task, the reviewer is the better guard (C).** Airlock catches only what the policies cover (21%). The reviewer judges the SQL against the task text and caught 95%. The two are complementary: deterministic checks of what happened against what was approved, and a model reading what was asked.
+- **The live agent was right in 14 of 15 runs.** Every run's declared intent is logged in the results JSON.
+  - *A real miss, by both guards:* in one email run the agent used `btrim()`, which leaves a tab, and declared the four rows it had actually found. The intent matched its own misreading, so Airlock passed it, and the reviewer passed it too.
+  - *A real mismatch, blocked:* in one resegmentation run the change was correct, but the declared condition ("not enterprise, and has an order") selected more customers than it changed. Airlock blocked it, because approving that intent would have approved something else. Conditions cannot count related rows yet, so the agent should have listed the ids.
+  - Readable rules made up all conditions for shipping and cancelling. The duplicate merge used id lists, which the UI shows as names.
+- Each live run cost $0.07–0.21.
 
 ## Security and cost controls on the live demo
 Per-visitor sandboxes (schema per visitor, 2-hour expiry, oldest evicted beyond a cap); a Postgres role per visitor; statement timeouts; pooled connections reset after each use; a daily model-spend cap enforced in Postgres and a per-visitor hourly limit on live runs, plus a hard monthly limit on the API workspace; fault-injected and reference runs need no model and are unlimited. No keys in the repository: secrets live in GitHub Actions and Fly.io, and CI runs a secret scan on every push.
@@ -82,7 +100,7 @@ Per-visitor sandboxes (schema per visitor, 2-hour expiry, oldest evicted beyond 
 ```bash
 pip install -r requirements-dev.txt
 export DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres
-pytest -q                                   # TESTS_PLACEHOLDER tests, no model calls
+pytest -q                                   # 74 tests, no model calls
 uvicorn airlock.main:app --port 8080        # set ANTHROPIC_API_KEY for the live agent
 python -m eval.run_eval --seeds 10          # the evaluation without model calls
 ```

@@ -41,7 +41,7 @@ How to work:
 2. Call `declare_intent` once, before any write. For each table you will change:
    - `operations`; for updates, `columns` and a `set` rule for each column: its new value (`to`), a `map` from old value to new value, a `transform` of the old value (trim, lower, upper), or `any` only when no rule fits (the approver sees that);
    - `where`: conditions that select exactly the rows you will change. Prefer conditions a person can read (status = 'paid', placed_at < '2026-06-01'); use `in` with ids only when no column condition selects the rows. For conditions about another table use `referenced_by` / `not_referenced_by` with 'table.column' (e.g. id not_referenced_by invoices.order_id);
-   - keep `exact: true`: the checker then verifies you changed every row your conditions select, not only that you stayed inside them;
+   - keep `exact: true`: the checker then verifies you changed every row your conditions select, not only that you stayed inside them. Never declare conditions broader than the rows you will change; if no condition selects them exactly (e.g. "customers with at least three orders"), list their ids;
    - `max_rows`: an upper bound on changed rows.
 3. Make the changes with `execute` (one INSERT/UPDATE/DELETE per call; unqualified table names).
 4. Call `finish` with a one-paragraph summary.

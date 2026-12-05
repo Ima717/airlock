@@ -8,26 +8,26 @@
 ## 2. The idea in one line
 Don't ask a second model whether the SQL looks right. Make the agent commit to what it means to change, then check the data with plain code, and merge exactly what was checked.
 
-## 3. What is new (against Dolt, Gnomon, Neon, EffectMatch)
-Branching for agent data exists: Dolt (branch/diff/merge, MCP server); Gnomon (Nov 2026: branches inside Postgres, with operator-set merge policies: row cap, table allowlist, allowed operations, stale-read check); Neon (temporary branches for schema migrations). EffectMatch (arXiv 2609.31301, Sep 2026) compares an execution's persistent effects with what the application approved before commit. Airlock's own contribution:
-1. **The agent declares, per task and before writing, a typed intent**: tables, operations, columns, a row bound and a row condition. Operator limits say what any agent may ever do; the intent says what this agent meant to do now, so it catches widened conditions under the cap and extra columns.
-2. **Checked against the real row diff, cascades included**; violations go back to the agent as typed feedback.
-3. **Rebase by intent**: after a conflict, the agent's own statements are replayed on current production and checked against the same intent.
-4. **Measured**: mutation testing in public CI against static limits (swept, including an oracle cap) and an LLM reviewer that sees the same diff, with the limit of the approach (consistent misreadings) reported as its own condition.
-The model plans; plain code checks and decides. The agent writes its own SQL; Airlock checks the result.
+## 3. What is new (revision 2)
+Branching and merge limits exist (Dolt; Gnomon's operator-set merge policies; Neon); change governance exists (Bytebase); effect checking exists (EffectMatch compares an execution's effects with what the application approved; EPISTEME checks a coding agent's declared intent per shell command against file changes). Airlock's own contribution:
+1. **A row-and-value-level intent for a database change, approved by a person.** Which rows (readable conditions, cross-table rules), that every selected row changes (exact scope), and what each changed column becomes (constant, map, transform). The agent proposes it; the person countersigns it; code checks every row against it. That answers EffectMatch's self-attestation objection: the reference is approved by a person, and the observation is the database's own diff.
+2. **Checked against the real row diff**: cascades, omissions and wrong values included; failures go back to the agent as typed feedback.
+3. **Approve the rule, not the rows**: when production moves before the merge, the agent's statements are replayed on current production and merged without a second approval only while the new change still passes against the approved intent (row bound included); otherwise the person is asked.
+4. **Measured in public CI** against static limits (including an oracle cap) and an LLM reviewer that sees the same diff, with the case the checker cannot catch reported as its own condition, and live runs logging the declared intents.
+5. **Usable on any Postgres schema** from the command line (branch, check, merge).
 
 ## 4. The 3-minute video (opens on the block)
-- 0:00–0:30 The block, first: "merge duplicate customers" run with a labelled fault (duplicates deleted before their orders moved). The intent card says customers and orders; the observed side shows order items and invoices deleted by cascade. Red, with the exact rows.
-- 0:30–1:10 The live Claude agent on the same task: it declares an intent, writes on its branch, every row matches; approve; production changes exactly as reviewed.
-- 1:10–1:40 Production changes while approval waits (a colleague edits an order): the merge stops on a three-way conflict and applies nothing. "Replay on current production" re-runs the agent's statements and checks the same intent; approve; exact.
-- 1:40–2:20 Architecture in one diagram: what is model, what is code; per-visitor isolation; caps.
-- 2:20–2:50 Evaluation table from the CI run, including the condition Airlock cannot catch.
+- 0:00–0:30 The block, first: "ship paid orders" with a labelled fault (1 May instead of 1 June). The intent is right; the observed side shows the change and three paid orders the condition selects but the change left out. Red, with the rows.
+- 0:30–1:10 The live Claude agent on "normalise customer emails": readable intent, the tab trap handled, every row matches.
+- 1:10–1:45 Approve the rule: a colleague edits an order while approval waits; the merge replays and goes through without a second approval, post-check exact. Then the case where the replay needs one row more than approved: Airlock asks.
+- 1:45–2:15 Architecture in one diagram: what is model, what is code; per-visitor isolation; caps; the command line.
+- 2:15–2:50 Evaluation table from the CI run, including the reviewer's result and the condition Airlock cannot catch.
 - 2:50–3:00 Who uses it next week; the repo.
 
 ## 5. The three questions judges are most likely to ask
-1. **"Isn't this Gnomon or Dolt?"** They provide branches and operator-set merge limits. Airlock adds an agent-declared, per-task intent at row and column level, checked against the diff including cascades, plus rebase by intent. The evaluation compares against those static limits directly.
-2. **"What if the agent declares a broad intent, or misunderstands the task?"** A broad intent is one readable line for the approver, and policies cap it independently. A consistent misunderstanding passes conformance by construction; we measure that case separately (condition C) instead of hiding it.
-3. **"Does it scale?"** Schema copies suit the demo database; the checks run on any row-level diff source (a branching database, logical decoding). Conformance is linear in changed rows. Tables need primary keys; we refuse otherwise.
+1. **"Isn't this Gnomon, Bytebase or EffectMatch?"** Gnomon's limits are operator-set and per table; Bytebase reviews SQL text; EffectMatch checks effects against an application-supplied outcome. Airlock's reference is a row-and-value intent the person approves for this change, checked against the data diff, and "approve the rule" lets that approval survive production moving. The evaluation compares against static limits and a reviewer directly.
+2. **"What if the agent misunderstands the task?"** Then it declares its misunderstanding, and conformance passes by construction: condition C measures it. The person approving reads the intent (rules and named rows, not UUIDs), and the reviewer can be combined with Airlock; the evaluation reports both.
+3. **"Does it scale?"** Schema copies and whole-table reads suit small operational fixes, the target use. The checks need only a base snapshot and a row diff, which a branching database or logical decoding can supply. Tables need primary keys and no user triggers; Airlock refuses otherwise.
 
 ## 6. Spec (only what the demo and those answers need)
 See docs/SPEC.md.
