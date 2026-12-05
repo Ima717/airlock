@@ -5,148 +5,215 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Countersign: approve the rule, not the rows</title>
 <meta name="description" content="Before an AI agent changes your Postgres, it signs the change as rules you can read. Code checks every row against them, and you countersign the rule. Open source.">
-<link rel="preload" href="/static/fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/static/fonts/caveat-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#05060B">
+<link rel="preload" href="/static/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/geist-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
+<script>(function(){var d=document.documentElement;if(!matchMedia("(prefers-reduced-motion: reduce)").matches){d.classList.add("anim");setTimeout(function(){if(!d.classList.contains("ready"))d.classList.remove("anim")},3500)}})()</script>
 </head>
 <body>
 <a class="skip" href="#demo">Skip to the demo</a>
+<div class="cursor-glow" aria-hidden="true"></div>
+
 <header class="bar">
   <a class="brand" href="#top" aria-label="Countersign, top of page">
-    <svg class="mark" viewBox="0 0 40 24" aria-hidden="true"><path d="M2 17c4-9 7-11 8-8s-2 9 1 9 5-12 8-12 1 10 4 10 4-7 7-7 3 4 8 3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <svg class="mark" viewBox="0 0 40 24" aria-hidden="true"><defs><linearGradient id="gm" x1="0" x2="1"><stop offset="0" stop-color="#3DF2C8"/><stop offset=".55" stop-color="#7B61FF"/><stop offset="1" stop-color="#FF5C8A"/></linearGradient></defs><path d="M2 17c4-9 7-11 8-8s-2 9 1 9 5-12 8-12 1 10 4 10 4-7 7-7 3 4 8 3" fill="none" stroke="url(#gm)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span>Countersign</span>
   </a>
   <nav aria-label="Sections">
-    <a href="#demo">Demo</a>
-    <a href="#how">How it works</a>
     <a href="#proof">Evaluation</a>
-    <a href="#yours">On your database</a>
-    <a href="https://github.com/Ima717/countersign" target="_blank" rel="noopener">GitHub</a>
+    <a href="#how">How it works</a>
+    <a href="#demo">Demo</a>
+    <a href="#yours">Your database</a>
+    <a class="gh" href="https://github.com/Ima717/countersign" target="_blank" rel="noopener">GitHub</a>
   </nav>
 </header>
 
 <section class="hero" id="top">
-  <div class="hero-copy">
-    <h1>Approve the rule, not&nbsp;the&nbsp;rows.</h1>
-    <p class="lead">Before an AI agent changes your Postgres, it signs the change as rules you can read: which rows, every one of them, and what each column becomes. Code checks every row it actually touched against those rules, cascades and forgotten rows included. You countersign the rule, and the merge applies exactly that, or nothing.</p>
+  <canvas class="field" id="field" aria-hidden="true"></canvas>
+  <div class="hero-fade" aria-hidden="true"></div>
+  <div class="hero-inner">
+    <p class="chip"><span class="dot"></span>Live · checker-v1 · open source</p>
+    <h1 class="headline" id="headline"><span class="l1">Approve <em>the rule</em>,</span><span class="l2">not the rows.</span></h1>
+    <svg class="signature" viewBox="0 0 520 90" aria-hidden="true">
+      <defs><linearGradient id="gs" x1="0" x2="1"><stop offset="0" stop-color="#3DF2C8"/><stop offset=".5" stop-color="#7B61FF"/><stop offset="1" stop-color="#FF5C8A"/></linearGradient>
+        <filter id="glow" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+      <path id="sigpath" d="M8 62c18-34 34-48 42-36s-10 40 4 40 22-48 36-48 2 44 16 44 18-30 30-30 8 22 20 20 14-26 26-26 4 26 16 24c14-2 18-30 30-30s6 28 20 26c16-2 24-24 40-24 14 0 6 22 20 22 20 0 40-18 62-18 26 0 60 10 92 8" fill="none" stroke="url(#gs)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
+    </svg>
+    <p class="lead">Before an AI agent changes your Postgres, it <strong>signs</strong> the change as rules you can read: which rows, every one of them, and what each column becomes. Code checks every row it actually touched, cascades and forgotten rows included. You <strong>countersign the rule</strong>, and the merge lands exactly that, or nothing.</p>
     <div class="cta">
-      <a class="button" href="#demo">Try it on a private copy of a CRM</a>
-      <a class="button quiet" href="https://github.com/Ima717/countersign" target="_blank" rel="noopener">Read the code</a>
+      <a class="btn primary magnetic" href="#demo"><span>Run it on a live CRM</span></a>
+      <a class="btn glass magnetic" href="https://github.com/Ima717/countersign" target="_blank" rel="noopener"><span>Read the code</span></a>
     </div>
   </div>
-
-  <figure class="deed" aria-label="Example of a countersigned change">
-    <div class="deed-paper">
-      <p class="deed-kind">Change to production, table <code>orders</code></p>
-      <p class="deed-title">Ship every paid order placed before 1 June 2026</p>
-      <dl>
-        <dt>Rows</dt><dd><code>status</code> is <code>paid</code> and <code>placed_at</code> is before <code>2026-06-01</code></dd>
-        <dt>Scope</dt><dd>every row that matches, and only those; at most 25</dd>
-        <dt>New value</dt><dd><code>status</code> becomes <code>shipped</code></dd>
-      </dl>
-      <div class="signatures">
-        <div class="sig"><span class="ink">Claude</span><span class="line">Signed by the agent, before writing</span></div>
-        <div class="sig"><span class="ink you">you</span><span class="line">Countersigned by a person</span></div>
-      </div>
-      <p class="stamp ok">Checked: every row matches</p>
-    </div>
-    <figcaption>An example declaration, as the approver sees it. Every changed row is checked against it in plain code.</figcaption>
-  </figure>
+  <div class="legend" aria-hidden="true"><span class="k ok"></span>row matches the rule <span class="k bad"></span>row outside it <span class="k scan"></span>the check</div>
 </section>
 
-<section class="ledger" id="proof" aria-labelledby="h-proof">
-  <h2 id="h-proof" class="sr">Evaluation</h2>
-  <ol>
-    <li><strong>3 of 3</strong> real agent mistakes stopped in 15 live runs: the agent's own SQL left a tab in an email its rule said to clean. An LLM reviewer approved all three.</li>
-    <li><strong>190 of 190</strong> injected faults blocked, with no false blocks on 50 correct changes, in 1.4&nbsp;ms per check and no model call.</li>
-    <li><strong>0</strong> wrong merges in 45 cases where production changed during approval. Approval bound to the reviewed rows merged a stale change 21 times.</li>
-  </ol>
-  <p><a href="https://github.com/Ima717/countersign/blob/main/eval/results/LATEST.md" target="_blank" rel="noopener">Every number comes from a public CI run</a>, including the case where the reviewer does better: an agent that misreads the task and declares its misreading.</p>
-</section>
-
-<section class="demo" id="demo" aria-labelledby="h-demo">
-  <div class="demo-head">
-    <div>
-      <h2 id="h-demo">Try it</h2>
-      <p class="sandbox-note" id="note">You have a private copy of a small CRM with synthetic data: <span id="counts">loading…</span>. Nothing you do here affects anyone else.</p>
-    </div>
-    <button id="reset" class="ghost" type="button">Reset my copy</button>
+<div class="marquee" aria-hidden="true">
+  <div class="track">
+    <span>scope.tables</span><span>scope.operations</span><span>scope.columns</span><span>values</span><span>scope.complete</span><span>predicate</span><span>cascade guard</span><span>three-way merge</span><span>rule re-check</span><span>post-condition: exact</span><span>policy.protected</span><span>policy.ceiling</span>
+    <span>scope.tables</span><span>scope.operations</span><span>scope.columns</span><span>values</span><span>scope.complete</span><span>predicate</span><span>cascade guard</span><span>three-way merge</span><span>rule re-check</span><span>post-condition: exact</span><span>policy.protected</span><span>policy.ceiling</span>
   </div>
+</div>
 
-  <div class="tasks" aria-label="Tasks">
-    <div class="task-tabs" id="tabs" role="tablist"></div>
-    <p class="instruction" id="instruction"></p>
-    <div class="run-bar">
-      <button id="run-live" type="button">Run the live agent</button>
-      <span class="or">or</span>
-      <label class="fault-pick">
-        <span>run with an injected fault</span>
-        <select id="fault"></select>
-      </label>
-      <button id="run-fault" class="warn" type="button">Run with this fault</button>
-      <button id="run-ref" class="ghost" type="button">Run the reference solution</button>
-    </div>
-    <p class="hint" id="hint">The fault-injected run keeps the correct declaration and puts one realistic mistake in the SQL, so you can watch a block happen. The live agent is Claude, rate-limited per visitor.</p>
+<section class="proof" id="proof" aria-labelledby="h-proof">
+  <header class="sec-head reveal">
+    <p class="kicker">Measured in public CI</p>
+    <h2 id="h-proof">The agent made a real mistake. <span class="grad">Countersign caught it.</span></h2>
+  </header>
+  <div class="cards">
+    <article class="card spot reveal">
+      <p class="num"><span class="count" data-to="3">3</span><span class="of"> / 3</span></p>
+      <h3>Real agent mistakes stopped</h3>
+      <p>In 15 live runs, the agent declared the right rule, then its own SQL used <code>trim()</code>, which leaves a tab in an email. The rule caught every one. An LLM reviewer approved all three.</p>
+    </article>
+    <article class="card spot reveal">
+      <p class="num"><span class="count" data-to="190">190</span><span class="of"> / 190</span></p>
+      <h3>Injected faults blocked</h3>
+      <p>Omissions, wrong values, widened conditions, cascades. No false blocks on 50 correct changes, 1.4&nbsp;ms per check, no model call.</p>
+    </article>
+    <article class="card spot reveal">
+      <p class="num"><span class="count" data-to="0" data-from="21">0</span><span class="of"> wrong merges</span></p>
+      <h3>When production moved</h3>
+      <p>45 cases where data changed during approval. Countersigning the rule merged the right result or asked again; approval bound to rows merged a stale change 21 times.</p>
+    </article>
   </div>
-
-  <main class="chamber" id="chamber" hidden>
-    <section class="door declared" aria-labelledby="h-declared">
-      <h3 id="h-declared">Signed by the agent</h3>
-      <p class="door-sub">What it declared before writing anything.</p>
-      <div id="intent" class="intent"><p class="empty">Waiting for the agent to declare its intent.</p></div>
-      <h4>What the agent did</h4>
-      <ol id="steps" class="steps"></ol>
-    </section>
-
-    <section class="seal" aria-labelledby="h-seal" aria-live="polite">
-      <h3 id="h-seal">The check</h3>
-      <div id="verdict" class="verdict pending"><span id="verdict-text">Starting…</span></div>
-      <ul id="checks" class="checks"></ul>
-      <div id="explain" class="explain"></div>
-      <div class="actions" id="actions" hidden>
-        <label class="rule"><input type="checkbox" id="approve-rule" checked> Countersign the rule, not only these rows: if production changes before the merge, replay the agent's statements and merge without asking again while every check still passes.</label>
-        <button id="approve" type="button">Countersign and merge</button>
-        <button id="reject" class="ghost" type="button">Reject</button>
-        <button id="retry" class="ghost" type="button" hidden>Send the failures back to the agent</button>
-      </div>
-      <div class="concurrency" id="concurrency" hidden>
-        <p>While this waits for you, production can change. Try it:</p>
-        <button id="edit-row" class="ghost small" type="button">A colleague edits an order in this change set</button>
-        <button id="new-order" class="ghost small" type="button">A new order arrives for a customer being deleted</button>
-      </div>
-      <div id="merge" class="merge"></div>
-    </section>
-
-    <section class="door observed" aria-labelledby="h-observed">
-      <h3 id="h-observed">What actually changed</h3>
-      <p class="door-sub">Every row that changed on the agent's branch, whoever changed it.</p>
-      <div id="changes" class="changes"><p class="empty">No changes yet.</p></div>
-    </section>
-  </main>
+  <p class="foot-note reveal"><a href="https://github.com/Ima717/countersign/blob/main/eval/results/LATEST.md" target="_blank" rel="noopener">Every number comes from a CI run</a>, including where an LLM reviewer does better: an agent that misreads the task and declares its misreading.</p>
 </section>
 
 <section class="how" id="how" aria-labelledby="h-how">
-  <h2 id="h-how">How it works</h2>
-  <ol class="steps-4">
-    <li><h3>The agent signs</h3><p>Before any write, it declares the change as rules: which rows (including rules about related rows, like "has no invoice"), that every one of them changes, and what each column becomes.</p></li>
-    <li><h3>It works on a branch</h3><p>A private copy of the tables. Its SQL passes a parser guard and runs under a database role that can see nothing else.</p></li>
-    <li><h3>Code checks every row</h3><p>A row-by-row diff, compared with the rules: tables, operations, values, rows left out, cascades the agent never wrote. Failures name the rows and go back to the agent.</p></li>
-    <li><h3>You countersign the rule</h3><p>The merge re-checks the rule on current production and applies exactly the checked change in one transaction. If production moved, the change is replayed and merged only while it still fits.</p></li>
-  </ol>
-  <p class="model-code">The model explores, writes SQL and proposes the rule. Plain code checks, decides and merges.</p>
+  <div class="how-sticky">
+    <header class="sec-head">
+      <p class="kicker">How it works</p>
+      <h2 id="h-how">Four steps between an agent and <span class="grad">your production data</span>.</h2>
+    </header>
+    <div class="pipeline" aria-hidden="true">
+      <div class="wire"><div class="wire-lit" id="wire-lit"></div></div>
+      <div class="node" data-i="0"><span>Sign</span></div>
+      <div class="node" data-i="1"><span>Branch</span></div>
+      <div class="node" data-i="2"><span>Check</span></div>
+      <div class="node" data-i="3"><span>Countersign</span></div>
+    </div>
+    <ol class="steps-4">
+      <li data-i="0"><h3>The agent signs</h3><p>Before any write, it declares the change as rules: which rows (including rules about related rows, like "has no invoice"), that every one of them changes, and what each column becomes.</p></li>
+      <li data-i="1"><h3>It works on a branch</h3><p>A private copy of the tables. Its SQL passes a parser guard and runs under a database role that can see nothing else.</p></li>
+      <li data-i="2"><h3>Code checks every row</h3><p>A row-by-row diff against the rules: tables, operations, values, rows left out, cascades it never wrote. Failures name the rows and go back to the agent.</p></li>
+      <li data-i="3"><h3>You countersign the rule</h3><p>The merge re-checks the rule on current production and applies exactly the checked change. If production moved, it is replayed and merged only while it still fits.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="demo" id="demo" aria-labelledby="h-demo">
+  <header class="sec-head demo-head">
+    <div>
+      <p class="kicker">Live demo</p>
+      <h2 id="h-demo">Try it on <span class="grad">your own private CRM</span>.</h2>
+      <p class="sandbox-note" id="note">Synthetic data, copied for you: <span id="counts">loading…</span>. Nothing you do here affects anyone else.</p>
+    </div>
+    <button id="reset" class="btn glass small" type="button">Reset my copy</button>
+  </header>
+
+  <div class="console">
+    <div class="console-top" aria-hidden="true"><i></i><i></i><i></i><span>countersign · sandbox</span></div>
+    <div class="tasks" aria-label="Tasks">
+      <div class="task-tabs" id="tabs" role="tablist"></div>
+      <p class="instruction" id="instruction"></p>
+      <div class="run-bar">
+        <button id="run-live" class="btn primary" type="button">Run the live agent</button>
+        <span class="or">or</span>
+        <label class="fault-pick">
+          <span>inject a fault</span>
+          <select id="fault"></select>
+        </label>
+        <button id="run-fault" class="btn danger" type="button">Run with this fault</button>
+        <button id="run-ref" class="btn glass" type="button">Run the reference solution</button>
+      </div>
+      <p class="hint" id="hint">The fault-injected run keeps the correct declaration and puts one realistic mistake in the SQL, so you can watch a block happen. The live agent is Claude, rate-limited per visitor.</p>
+    </div>
+
+    <main class="chamber" id="chamber" hidden>
+      <section class="door declared" aria-labelledby="h-declared">
+        <h3 id="h-declared"><span class="tag">01</span>Signed by the agent</h3>
+        <p class="door-sub">What it declared before writing anything.</p>
+        <div id="intent" class="intent"><p class="empty">Waiting for the agent to declare its intent.</p></div>
+        <h4>What the agent did</h4>
+        <ol id="steps" class="steps" data-lenis-prevent></ol>
+      </section>
+
+      <section class="seal" aria-labelledby="h-seal" aria-live="polite">
+        <h3 id="h-seal"><span class="tag">02</span>The check</h3>
+        <div id="verdict" class="verdict pending"><span id="verdict-text">Starting…</span></div>
+        <ul id="checks" class="checks"></ul>
+        <div id="explain" class="explain"></div>
+        <div class="actions" id="actions" hidden>
+          <label class="rule"><input type="checkbox" id="approve-rule" checked> Countersign the rule, not only these rows: if production changes before the merge, replay the agent's statements and merge without asking again while every check still passes.</label>
+          <button id="approve" class="btn primary" type="button">Countersign and merge</button>
+          <button id="reject" class="btn glass" type="button">Reject</button>
+          <button id="retry" class="btn glass" type="button" hidden>Send the failures back to the agent</button>
+        </div>
+        <div class="concurrency" id="concurrency" hidden>
+          <p>While this waits for you, production can change. Try it:</p>
+          <button id="edit-row" class="btn glass small" type="button">A colleague edits an order in this change set</button>
+          <button id="new-order" class="btn glass small" type="button">A new order arrives for a customer being deleted</button>
+        </div>
+        <div id="merge" class="merge"></div>
+      </section>
+
+      <section class="door observed" aria-labelledby="h-observed">
+        <h3 id="h-observed"><span class="tag">03</span>What actually changed</h3>
+        <p class="door-sub">Every row that changed on the agent's branch, whoever changed it.</p>
+        <div id="changes" class="changes" data-lenis-prevent><p class="empty">No changes yet.</p></div>
+      </section>
+    </main>
+  </div>
 </section>
 
 <section class="yours" id="yours" aria-labelledby="h-yours">
-  <h2 id="h-yours">On your own database</h2>
-  <p>Give Claude Code, Cursor or any MCP client five tools on your Postgres: start a task, read, declare, write, check. There is no merge tool; when the check passes, it prints the command a person runs.</p>
-  <pre><code>{"mcpServers": {"countersign": {"command": "python", "args": ["-m", "countersign.mcp_server"],
-  "env": {"COUNTERSIGN_DSN": "postgresql://…", "COUNTERSIGN_SCHEMA": "public"}}}}</code></pre>
-  <p>Or from a shell, in CI: <code>python -m countersign.cli branch | check | merge</code>.</p>
+  <header class="sec-head reveal">
+    <p class="kicker">Use it next week</p>
+    <h2 id="h-yours">On <span class="grad">your own database</span>.</h2>
+  </header>
+  <div class="bento">
+    <article class="card spot wide reveal">
+      <h3>From Claude Code, Cursor or any MCP client</h3>
+      <p>Five tools on your Postgres: start a task, read, declare, write, check. There is no merge tool: when the check passes, it prints the command a person runs.</p>
+      <pre class="code"><code><span class="c-k">{</span>
+  <span class="c-s">"mcpServers"</span>: {
+    <span class="c-s">"countersign"</span>: {
+      <span class="c-s">"command"</span>: <span class="c-v">"python"</span>,
+      <span class="c-s">"args"</span>: [<span class="c-v">"-m"</span>, <span class="c-v">"countersign.mcp_server"</span>],
+      <span class="c-s">"env"</span>: {
+        <span class="c-s">"COUNTERSIGN_DSN"</span>: <span class="c-v">"postgresql://…"</span>,
+        <span class="c-s">"COUNTERSIGN_SCHEMA"</span>: <span class="c-v">"public"</span>
+      }
+    }
+  }
+<span class="c-k">}</span></code></pre>
+    </article>
+    <article class="card spot reveal">
+      <h3>In a script or CI</h3>
+      <pre class="code small"><code>python -m countersign.cli branch
+python -m countersign.cli check
+python -m countersign.cli merge</code></pre>
+      <p><code>check</code> and <code>merge</code> exit with status 1 when the change does not conform.</p>
+    </article>
+    <article class="card spot reveal">
+      <h3>Model where it judges, code where it decides</h3>
+      <p>The model explores, writes SQL and proposes the rule. The guard, the diff, the checks and the all-or-nothing merge are plain code with 93 tests.</p>
+    </article>
+  </div>
 </section>
 
 <footer class="foot">
+  <p class="wordmark" aria-hidden="true">Countersign</p>
   <p>Built for the Zyrelyx Global AI Hackathon, 1–7 December 2026, by Imronbek Donizoda, Gabriel Ortiz García and Álvaro Aguayo Robles. Open source under MIT. All data in this demo is synthetic. Live agent runs are rate-limited per visitor and capped per day; fault-injected and reference runs are unlimited.</p>
 </footer>
+
+<script src="/static/vendor/gsap.min.js" defer></script>
+<script src="/static/vendor/ScrollTrigger.min.js" defer></script>
+<script src="/static/vendor/SplitText.min.js" defer></script>
+<script src="/static/vendor/lenis.min.js" defer></script>
+<script src="/static/site.js" defer></script>
 <script src="/static/app.js" type="module"></script>
 </body>
 </html>
