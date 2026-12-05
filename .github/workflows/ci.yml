@@ -41,6 +41,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [test, secret-scan]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       APP: airlock-zyrelyx
@@ -69,6 +70,9 @@ jobs:
         if: steps.gate.outputs.go == 'true'
         run: |
           for i in $(seq 1 20); do
-            if curl -fsS "https://$APP.fly.dev/healthz"; then exit 0; fi; sleep 6
+            body=$(curl -sS -m 10 "https://$APP.fly.dev/healthz" || true)
+            echo "attempt $i: $body"
+            case "$body" in *'"db":"up"'*) exit 0;; esac
+            sleep 6
           done
           echo "health check did not pass"; exit 1
