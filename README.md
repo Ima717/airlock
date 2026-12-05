@@ -10,7 +10,7 @@
 ---
 
 ## Try it in one minute
-1. Open the demo and pick **Ship paid orders from the first half of the year**. Choose the fault **"Uses 1 May instead of 1 June"** and click **Run with this fault**. The declared intent is right; the SQL leaves three paid orders unshipped. Airlock lists the three rows the condition selects but the change left out, and blocks it.
+1. Open the demo and pick **Ship paid orders from the first half of the year**. Choose the fault **"Uses 1 May instead of 1 June"** and click **Run with this fault**. The declared intent is right; the SQL leaves the paid orders from May unshipped. Airlock lists the rows the condition selects but the change left out, and blocks it.
 2. Click **Run the live agent**. Claude explores the data, declares its intent (readable conditions, the new value of each column), writes on its branch, and Airlock checks the result.
 3. On a passing run, click **A colleague edits an order in this change set**, keep **Approve the rule** ticked, and approve. Production moved, so the first merge stops; Airlock replays the agent's statements on current production, every check still passes against the intent you approved, and it merges without asking again. On *Merge duplicate customers*, **A new order arrives for a customer being deleted** shows the rule covering a row you never saw: the replay moves that order too. When the declared row bound is tight (the live agent usually declares one), a replay that needs more rows is shown to you instead.
 
@@ -73,25 +73,46 @@ python -m airlock.cli drop   --dsn "$DATABASE_URL" --name fix1
 - **Conditions:** A, the reference intent with faulty SQL (the intent lists the exact rows, so this measures an agent that understood the task and executed it wrongly); R, reference solutions (false blocks); C, faulty SQL with an intent rebuilt to match it (an agent that misread the task); L, the live agent declaring its own intent, compared with the reference change set.
 - **Baselines:** static merge limits like the ones branch tools offer (table and operation allowlist plus a row cap at four values, one of them the oracle count), an LLM reviewer given the task, the schema with its cascade rules, the SQL and the row diff (it never sees the intent, so its C verdict is its A verdict), and Airlock and the reviewer combined.
 
-Latest full run ([CI run 47524904862](https://github.com/Ima717/airlock/actions/runs/47524904862), commit c940e8c; 10 seeds, 19 task-and-fault pairs; reviewer on 3 seeds; Claude Sonnet 5.5):
+Final run for the frozen checker ([CI run 47527519386](https://github.com/Ima717/airlock/actions/runs/47527519386), commit d4c55cd, tag `checker-v1`; 10 seeds; reviewer on 3 seeds; Claude Sonnet 5.5). Every number below is in [`eval/results/LATEST.md`](eval/results/LATEST.md) and its JSON.
+
+**Real agent mistakes (condition L, 15 live runs, intents logged).** The agent declared readable rules: 32 of its 33 declared conditions were rules, not id lists.
+- **It made the same real mistake in all three email runs, and Airlock caught it every time.** The agent declared the right rule from the task text: emails that change when trimmed and lowercased, and stay unique. Its SQL then used `trim()`, which removes spaces but not tabs. Airlock evaluates the declared rule itself, found the customer whose email ends in a tab, and blocked all three (`scope.complete`). The LLM reviewer approved all three.
+- **One correct change was blocked.** The agent declared "at most 16 rows" and changed 17 correct rows. The other 11 correct runs passed.
+- **Cost:** each live run cost $0.08–0.21.
+
+| | Airlock | LLM reviewer |
+|---|---|---|
+| Real agent errors blocked (L) | 3/3 | 0/3 |
+| Correct live changes wrongly blocked (L) | 1/12 | 0/12 |
+
+**Injected faults.** Reference intents are rules written from the task text (no row ids or counts); the faults are realistic one-line SQL mistakes.
 
 | | Airlock | Row cap = reference (oracle) | Row cap 1.5× | Row cap 50 or 200 | LLM reviewer | Airlock + reviewer |
 |---|---|---|---|---|---|---|
 | Faulty changes blocked (A) | 190/190 | 116/190 | 87/190 | 40/190 | 54/57 | 57/57 |
-| Correct changes wrongly blocked (R) | 0/50 | 0/50 | 0/50 | 0/50 | 2/15 | 2/15 |
+| Correct changes wrongly blocked (R) | 0/50 | 0/50 | 0/50 | 0/50 | 0/15 | 0/15 |
 | Misread task, matching intent, blocked (C) | 40/190 | 116/190 | 87/190 | 40/190 | 54/57 | 54/57 |
-| Time and model cost per check (median) | 3 ms, $0 | | | | 2.3 s, $0.017 | |
+| Time and model cost per check (median) | 1.4 ms, $0 | | | | 2.4 s, $0.018 | |
+
+**Production changes while approval waits (condition D, no model calls).** "Wrong merge" means production did not end equal to what the correct change on the drifted data would produce.
+
+| Drift (15 cases each) | Approval bound to the reviewed rows: merged / asked again / wrong | Approve the rule: merged / asked again / wrong |
+|---|---|---|
+| A row in the change set is edited | 0 / 15 / 0 | 15 / 0 / 0 |
+| A new row the rule selects arrives | 12 / 3 / 12 | 15 / 0 / 0 |
+| A row stops satisfying the rule | 9 / 6 / 9 | 12 / 3 / 0 |
 
 What this shows, and what it does not:
 - **Static limits miss what stays under the cap.** Omissions, a wrong status value and an extra column passed every cap, including the oracle, on every seed.
-- **Given a correct intent, Airlock caught every fault, with no false blocks.** The intent in condition A is the reference intent and lists the exact rows, so this measures an agent that understood the task and executed it wrongly.
-- **The LLM reviewer is strong but not exact.** It caught 54 of 57 faults and wrongly blocked 2 of 15 correct changes. It missed all three cases of the `trim()`-and-tab omission, which Airlock catches because it compares rows, not reasoning. Combined, the two caught 57 of 57.
-- **When the agent misreads the task, the reviewer is the better guard (C).** Airlock catches only what the policies cover (21%). The reviewer judges the SQL against the task text and caught 95%. The two are complementary: deterministic checks of what happened against what was approved, and a model reading what was asked.
-- **The live agent was right in 14 of 15 runs.** Every run's declared intent is logged in the results JSON.
-  - *A real miss, by both guards:* in one email run the agent used `btrim()`, which leaves a tab, and declared the four rows it had actually found. The intent matched its own misreading, so Airlock passed it, and the reviewer passed it too.
-  - *A real mismatch, blocked:* in one resegmentation run the change was correct, but the declared condition ("not enterprise, and has an order") selected more customers than it changed. Airlock blocked it, because approving that intent would have approved something else. Conditions cannot count related rows yet, so the agent should have listed the ids.
-  - Readable rules made up all conditions for shipping and cancelling. The duplicate merge used id lists, which the UI shows as names.
-- Each live run cost $0.07–0.21.
+- **The reviewer and Airlock fail in different places.**
+  - Where Airlock is better: the reviewer reads the SQL and the task, and it accepted `trim()` as trimming every time: 3 of 3 injected and 3 of 3 live.
+  - Where the reviewer is better: when the agent misreads the task and declares the misreading (C), the reviewer caught 95% and Airlock only 21%, from its policies.
+  - Together they caught every injected fault.
+- **Approving the rule is what keeps an approval useful after production moves.**
+  - Row-bound approval asked again whenever a reviewed row changed.
+  - It merged a stale change when a new matching row arrived or a reviewed row stopped fitting: 21 wrong merges.
+  - Approving the rule merged the correct result in 42 of 45 cases and asked again in the other 3. It never merged a wrong one.
+- **Scale and inputs:** 5 tasks on a 77-customer synthetic CRM; the faults and tasks were written by the team.
 
 ## Security and cost controls on the live demo
 Per-visitor sandboxes (schema per visitor, 2-hour expiry, oldest evicted beyond a cap); a Postgres role per visitor; statement timeouts; pooled connections reset after each use; a daily model-spend cap enforced in Postgres and a per-visitor hourly limit on live runs, plus a hard monthly limit on the API workspace; fault-injected and reference runs need no model and are unlimited. No keys in the repository: secrets live in GitHub Actions and Fly.io, and CI runs a secret scan on every push.
