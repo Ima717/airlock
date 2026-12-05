@@ -1,9 +1,9 @@
 # STATE (read this first)
 
-Updated: Sat 5 Dec 2026, 16:10 Budapest
+Updated: Sat 5 Dec 2026, 16:05 Budapest
 
-- Live: https://countersign-zyrelyx.fly.dev . Checker frozen at commit d4c55cd (tag checker-v1); final evaluation run 47527519386 in eval/results/LATEST.md and the README.
-- Judged twice by fresh panels (revision 1: 3.50 ×4; revision 2: 3.50–4.10). Both revisions used; remaining work is defects, docs, the Devpost text and the video.
-- Waiting on the team: rename (Countersign) or keep Countersign; raise the Anthropic workspace limit to $50.
-- Next (Claude): Devpost draft for approval; video plan numbers filled from LATEST.md; final fresh-panel review at 02:00 Monday.
-- Next (team): Gabriel tests the live link in a private window; Álvaro records from docs/VIDEO.md.
+- Name: Countersign. Live: https://countersign-zyrelyx.fly.dev . Repo: https://github.com/Ima717/countersign (old URLs redirect). Old Fly app deleted.
+- Checker frozen at commit d4c55cd (release checker-v1); final evaluation run 47527519386 in eval/results/LATEST.md and the README. Later commits: rename, docs, agent prompt, MCP server, design (no checker changes).
+- Anthropic workspace limit $40 (spent $4.59 at 15:00). Fly is on the $1 starter credit: a card must be added for the app to stay up through judging.
+- Next (Claude): final fresh-panel review at 02:00 Monday; Devpost text waits for the team's approval (project doc 26).
+- Next (team): add a card on Fly; Gabriel tests the live link in a private window; Álvaro records from docs/VIDEO.md with numbers from LATEST.md.
