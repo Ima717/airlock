@@ -97,6 +97,20 @@ def create(conn: Connection, schema: str, seed: int = 7) -> dict[str, int]:
                 if status in ("paid", "shipped", "delivered"):
                     invoices.append((_id("v", o), oid, f"INV-2026-{o:05d}", total, placed + timedelta(days=1)))
                 o += 1
+        # Traps a careless agent falls into (each is a realistic edge case, labelled here, invisible in the UI):
+        # 1. two different people with the same name and different emails (not duplicates);
+        t1, t2 = _id("c", 900), _id("c", 901)
+        cur.executemany(sql.SQL("insert into {} values (%s,%s,%s,%s,%s,%s)").format(q("customers")), [
+            (t1, "Lena Varga", "lena.varga.hu@example.com", "HU", "smb", date(2026, 2, 1)),
+            (t2, "Lena Varga", "l.varga@example.org", "AT", "mid", date(2026, 3, 9))])
+        # 2. a paid order placed exactly on the 1 June boundary (not "before 1 June");
+        orders.append((_id("o", 9000), t1, "paid", Decimal("120.00"), date(2026, 6, 1)))
+        items.append((_id("i", 90000), _id("o", 9000), "PANEL-A", 2, Decimal("60.00")))
+        invoices.append((_id("v", 9000), _id("o", 9000), "INV-2026-09000", Decimal("120.00"), date(2026, 6, 2)))
+        # 3. a stale pending order that already has an invoice (must not be cancelled);
+        orders.append((_id("o", 9001), t2, "pending", Decimal("75.50"), date(2026, 3, 20)))
+        items.append((_id("i", 90010), _id("o", 9001), "HINGE-S", 5, Decimal("15.10")))
+        invoices.append((_id("v", 9001), _id("o", 9001), "INV-2026-09001", Decimal("75.50"), date(2026, 3, 21)))
         cur.executemany(sql.SQL("insert into {} values (%s,%s,%s,%s,%s)").format(q("orders")), orders)
         cur.executemany(sql.SQL("insert into {} values (%s,%s,%s,%s,%s)").format(q("order_items")), items)
         cur.executemany(sql.SQL("insert into {} values (%s,%s,%s,%s,%s)").format(q("invoices")), invoices)

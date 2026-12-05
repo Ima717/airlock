@@ -77,7 +77,7 @@ def prod_schema(sid: str) -> str:
     return f"s_{sid}"
 
 
-def ensure(conn: Connection, sid: str) -> bool:
+def ensure(conn: Connection, sid: str, seed: int = 7) -> bool:
     """Create the visitor's sandbox if missing. Returns True when it was created."""
     schema = prod_schema(sid)
     exists = conn.execute("select 1 from pg_namespace where nspname = %s", (schema,)).fetchone()
@@ -85,7 +85,7 @@ def ensure(conn: Connection, sid: str) -> bool:
     if exists:
         return False
     conn.execute(sql.SQL("create schema {}").format(sql.Identifier(schema)))
-    crm.create(conn, schema)
+    crm.create(conn, schema, seed=seed)
     return True
 
 

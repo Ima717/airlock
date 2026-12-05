@@ -1,6 +1,7 @@
 """Postgres access. One small pool; every module goes through here."""
 from __future__ import annotations
 
+import atexit
 from contextlib import contextmanager
 from typing import Iterator
 
@@ -18,6 +19,7 @@ def pool() -> ConnectionPool:
     if _pool is None:
         _pool = ConnectionPool(settings.database_url, min_size=1, max_size=8, timeout=8,
                                kwargs={"row_factory": dict_row, "autocommit": False, "connect_timeout": 5}, open=True)
+        atexit.register(_pool.close)
     return _pool
 
 

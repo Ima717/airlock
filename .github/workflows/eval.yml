@@ -1,0 +1,44 @@
+name: eval
+# Runs the mutation-testing evaluation with real model calls and commits the results,
+# so every number in the README links back to a public run.
+on:
+  workflow_dispatch:
+    inputs:
+      seeds: { description: "data seeds", default: "10" }
+      llm_seeds: { description: "seeds that also get the LLM reviewer", default: "5" }
+      live: { description: "live-agent runs per task", default: "2" }
+permissions:
+  contents: write
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      DAILY_BUDGET_USD: "6"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Run the evaluation
+        run: python -m eval.run_eval --seeds "${{ inputs.seeds }}" --llm --llm-seeds "${{ inputs.llm_seeds }}" --live "${{ inputs.live }}" --out eval/results
+      - name: Commit results
+        run: |
+          git config user.name "airlock-eval[bot]"
+          git config user.email "airlock-eval@users.noreply.github.com"
+          echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> eval/results/LATEST.md
+          git add eval/results
+          git commit -m "Evaluation results from run ${{ github.run_id }}" || echo "nothing to commit"
+          git push
