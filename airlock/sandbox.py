@@ -34,8 +34,24 @@ create table if not exists airlock.tasks (
   verdict jsonb,
   explanation jsonb,
   merge jsonb,
+  fault text,
+  trace_id uuid,
+  base text,
+  branch text,
+  changes jsonb,
+  error text,
+  writes jsonb,
+  source_run bigint,
   created_at timestamptz not null default now()
 );
+alter table airlock.tasks add column if not exists fault text;
+alter table airlock.tasks add column if not exists trace_id uuid;
+alter table airlock.tasks add column if not exists base text;
+alter table airlock.tasks add column if not exists branch text;
+alter table airlock.tasks add column if not exists changes jsonb;
+alter table airlock.tasks add column if not exists error text;
+alter table airlock.tasks add column if not exists writes jsonb;
+alter table airlock.tasks add column if not exists source_run bigint;
 create table if not exists airlock.audit (
   id bigserial primary key,
   session_id text not null,

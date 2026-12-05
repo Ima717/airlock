@@ -224,3 +224,16 @@ def run_reference(sid: str, branch: str, task_id: str, trace: Trace) -> RunResul
     res.summary = "Reference solution (scripted)."
     trace.emit("agent.finish", {"summary": res.summary})
     return res
+
+
+def run_replay(sid: str, branch: str, intent: Intent, writes: list[str], source_run: int, trace: Trace) -> RunResult:
+    """Rebase by intent: replay the agent's own write statements on a fresh branch of current production,
+    then the same intent is checked again. Like a git rebase, but the contract travels with the change."""
+    res = RunResult(intent=intent)
+    trace.emit("agent.start", {"agent": "replay", "source_run": source_run, "statements": len(writes)})
+    trace.emit("intent", intent.model_dump())
+    for text in writes:
+        _sql_tool(sid, branch, text, trace, write=True, tid="p", res=res)
+    res.summary = f"Replayed {len(writes)} statement(s) from run {source_run} on current production."
+    trace.emit("agent.finish", {"summary": res.summary})
+    return res
