@@ -61,7 +61,7 @@ def test_live_loop_refuses_writes_before_intent_and_records_everything(sid):
     n = next(counter)
     base, br = service.open_branch(sid, n)
     intent = {"summary": "ship paid H1 orders", "tables": [{"table": "orders", "operations": ["update"], "columns": ["status"],
-              "max_rows": 200, "where": [{"col": "status", "op": "eq", "value": "paid"}, {"col": "placed_at", "op": "lt", "value": "2026-06-01"}]}]}
+              "set": [{"col": "status", "to": "shipped"}], "max_rows": 200, "where": [{"col": "status", "op": "eq", "value": "paid"}, {"col": "placed_at", "op": "lt", "value": "2026-06-01"}]}]}
     m = Scripted([
         [_call("execute", {"sql": "update orders set status='shipped' where status='paid'"}, 1)],  # refused: no intent yet
         [_call("query", {"sql": "select count(*) from orders where status='paid'"}, 2)],

@@ -35,12 +35,12 @@ def test_conflict_then_rebase_then_exact_merge():
         r = _wait(c, run)
         assert r["verdict"]["ok"]
         c.post(f"/api/runs/{run}/edit-production", json={"kind": "edit-row"})
-        m = c.post(f"/api/runs/{run}/approve", json={"digest": r["digest"]}).json()
-        assert not m["ok"] and m["conflicts"]
+        m = c.post(f"/api/runs/{run}/approve", json={"digest": r["digest"], "mode": "rows"}).json()
+        assert not m["ok"] and m["conflicts"] and "replay" not in m
         new = c.post(f"/api/runs/{run}/rebase").json()["run"]
         r2 = _wait(c, new)
         assert r2["verdict"]["ok"] and r2["source_run"] == run
-        m2 = c.post(f"/api/runs/{new}/approve", json={"digest": r2["digest"]}).json()
+        m2 = c.post(f"/api/runs/{new}/approve", json={"digest": r2["digest"], "mode": "rows"}).json()
         assert m2["ok"] and m2["postcondition"] == "exact"
         assert c.post(f"/api/runs/{new}/approve", json={"digest": r2["digest"]}).status_code == 409  # no double merge
 
@@ -52,8 +52,34 @@ def test_new_order_for_deleted_customer_blocks_merge():
         r = _wait(c, run)
         assert r["verdict"]["ok"]
         e = c.post(f"/api/runs/{run}/edit-production", json={"kind": "new-order"}).json()
-        m = c.post(f"/api/runs/{run}/approve", json={"digest": r["digest"]}).json()
+        m = c.post(f"/api/runs/{run}/approve", json={"digest": r["digest"], "mode": "rows"}).json()
         assert not m["ok"] and any(x["pk"].get("id") == e["edited"]["pk"]["id"] for x in m["conflicts"])
+
+
+def test_approving_the_rule_replays_and_merges_when_the_change_still_fits():
+    with TestClient(app) as c:
+        c.get("/api/me")
+        run = c.post("/api/runs", json={"task": "ship-paid", "agent": "reference"}).json()["run"]
+        r = _wait(c, run)
+        c.post(f"/api/runs/{run}/edit-production", json={"kind": "edit-row"})
+        m = c.post(f"/api/runs/{run}/approve", json={"digest": r["digest"], "mode": "rule"}).json()
+        assert not m["ok"] and m["replay"]["merged"] and m["replay"]["merge"]["postcondition"] == "exact"
+        assert c.get(f"/api/runs/{run}").json()["status"] == "merged"
+        assert c.get(f"/api/runs/{m['replay']['run']}").json()["status"] == "merged"
+
+
+def test_approving_the_rule_asks_again_when_the_replay_exceeds_it():
+    with TestClient(app) as c:
+        c.get("/api/me")
+        run = c.post("/api/runs", json={"task": "merge-duplicates", "agent": "reference"}).json()["run"]
+        r = _wait(c, run)
+        c.post(f"/api/runs/{run}/edit-production", json={"kind": "new-order"})
+        m = c.post(f"/api/runs/{run}/approve", json={"digest": r["digest"], "mode": "rule"}).json()
+        assert not m["replay"]["merged"] and "review" in m["replay"]["reason"]
+        new = c.get(f"/api/runs/{m['replay']['run']}").json()
+        assert new["status"] == "checked" and not new["verdict"]["ok"]
+        assert any(k["id"] == "bound.rows" and not k["ok"] for k in new["verdict"]["checks"])
+        assert c.get(f"/api/runs/{run}").json()["status"] == "conflict"
 
 
 def test_approval_must_name_the_reviewed_change_set():

@@ -4,7 +4,9 @@ Three-way check per row: production must still equal the base the agent
 branched from, otherwise the row is a conflict and nothing is applied.
 Before deleting a parent, cascade targets in production that the change set
 does not account for (rows added since branching) are reported as conflicts
-instead of being deleted silently. Finally, a post-condition: production is
+instead of being deleted silently. With an intent, the approved rule is checked again against current production:
+a row that now matches an exact intent's condition but is not in the change set
+(it appeared or changed after branching) is a conflict. Finally, a post-condition: production is
 snapshotted inside the merge transaction, and after applying, the real
 before/after diff must equal the approved change set exactly (cascades,
 defaults and triggers included), or the whole merge is rolled back.
@@ -17,6 +19,7 @@ from psycopg import Connection, sql
 from pydantic import BaseModel
 
 from . import diff as diffmod
+from .intent import Intent, Refs, matches
 from .model import ChangeSet, RowChange, jsonable
 from .schema_info import SchemaInfo
 
@@ -63,9 +66,29 @@ def _orphaned_cascades(conn: Connection, info: SchemaInfo, prod: str, c: RowChan
     return out
 
 
-def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet) -> MergeResult:
+def _rule_conflicts(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet, intent: Intent) -> list[Conflict]:
+    """Rows in current production that the approved exact rule selects but the change set does not cover."""
+    rows = diffmod.snapshot(conn, info, prod)
+    refs, out = Refs(rows), []
+    by_table = cs.by_table()
+    for ti in intent.tables:
+        if not ti.exact or not ({"update", "delete"} & set(ti.operations)) or ti.table not in info.tables:
+            continue
+        pk = info.tables[ti.table].pk
+        covered = {tuple(str(c.pk.get(k)).lower() for k in pk) for c in by_table.get(ti.table, [])}
+        for r in rows[ti.table]:
+            if matches(ti.where, r, refs) and tuple(str(r.get(k)).lower() for k in pk) not in covered:
+                out.append(Conflict(table=ti.table, pk={k: r.get(k) for k in pk},
+                                    reason="matches the approved rule in production but is not in the change set (new since the branch was taken)"))
+    return out
+
+
+def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet, intent: Intent | None = None) -> MergeResult:
     """Run inside the caller's transaction. Returns conflicts instead of raising; on ok=False the caller must roll back."""
     conn.execute("set local lock_timeout = '3s'")
+    # Writers to these tables wait until the merge commits, so the checks below stay true while it applies.
+    for name in info.parents_first():
+        conn.execute(sql.SQL("lock table {} in share row exclusive mode").format(sql.Identifier(prod, name)))
     conflicts: list[Conflict] = []
     accounted = {(c.table, tuple(c.pk.values())) for c in cs.changes}  # rows the change set itself moves or deletes
 
@@ -81,6 +104,8 @@ def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet) -> Merge
                 conflicts.append(Conflict(table=c.table, pk=c.pk, reason=f"changed in production since the branch was taken ({', '.join(diff)})"))
         if c.op == "delete":
             conflicts += _orphaned_cascades(conn, info, prod, c, accounted)
+    if intent is not None:
+        conflicts += _rule_conflicts(conn, info, prod, cs, intent)
     if conflicts:
         return MergeResult(ok=False, conflicts=conflicts)
 

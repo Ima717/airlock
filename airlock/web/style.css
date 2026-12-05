@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
   --paper: #EEF1F4;
   --panel: #FFFFFF;
@@ -117,3 +118,12 @@ code, .sql { font-family: var(--mono); font-size: .84rem; }
   .seal { border-left: 0; border-right: 0; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); order: -1; }
   .top { grid-template-columns: 1fr; }
 }
+
+.actions .rule { width: 100%; display: flex; gap: .5rem; align-items: flex-start; font-size: .92rem; color: var(--muted); }
+.actions .rule input { margin-top: .25rem; flex: none; }
+.intent details summary { cursor: pointer; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.intent details summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.intent .ids { margin: .3rem 0 .2rem 1rem; padding: 0; font-size: .88rem; }
+.intent .ids li { margin-bottom: .2rem; }
+.changes tr.missing td.op { color: var(--red); font-style: italic; }
+.merge .box p { margin: .4rem 0; font-size: .95rem; }

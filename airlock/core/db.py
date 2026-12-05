@@ -14,10 +14,20 @@ from .config import settings
 _pool: ConnectionPool | None = None
 
 
+def _reset(conn) -> None:
+    """Every connection goes back to the pool clean: no temp tables, roles or settings survive a visitor."""
+    conn.autocommit = True
+    try:
+        conn.execute("discard temp")  # not DISCARD ALL: psycopg keeps prepared statements across checkouts
+        conn.execute("reset all")
+    finally:
+        conn.autocommit = False
+
+
 def pool() -> ConnectionPool:
     global _pool
     if _pool is None:
-        _pool = ConnectionPool(settings.database_url, min_size=1, max_size=8, timeout=8,
+        _pool = ConnectionPool(settings.database_url, min_size=1, max_size=8, timeout=8, reset=_reset,
                                kwargs={"row_factory": dict_row, "autocommit": False, "connect_timeout": 5}, open=True)
         atexit.register(_pool.close)
     return _pool

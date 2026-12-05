@@ -33,3 +33,9 @@ def compute(conn: Connection, info: SchemaInfo, base: str, branch: str) -> Chang
         for key in sorted(before.keys() - after.keys()):
             changes.append(RowChange(table=name, op="delete", pk=dict(zip(t.pk, key)), old=before[key]))
     return ChangeSet(changes=changes)
+
+
+def snapshot(conn: Connection, info: SchemaInfo, schema: str) -> dict[str, list[dict]]:
+    """Every row of every table in `schema`, JSON-normalised. Used for exact scope and cross-table conditions."""
+    return {name: [jsonable(dict(r)) for r in conn.execute(sql.SQL("select * from {}").format(sql.Identifier(schema, name))).fetchall()]
+            for name in info.tables}

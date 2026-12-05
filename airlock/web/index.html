@@ -54,6 +54,7 @@
     <ul id="checks" class="checks"></ul>
     <div id="explain" class="explain"></div>
     <div class="actions" id="actions" hidden>
+      <label class="rule"><input type="checkbox" id="approve-rule" checked> Approve the rule, not only these rows: if production changes before the merge, replay the agent's statements and merge without asking again when every check still passes against this intent.</label>
       <button id="approve" type="button">Approve and merge</button>
       <button id="reject" class="ghost" type="button">Reject</button>
       <button id="retry" class="ghost" type="button" hidden>Send the failures back to the agent</button>

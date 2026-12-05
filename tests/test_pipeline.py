@@ -3,7 +3,7 @@ import pytest
 
 from airlock import agent_sql, checks, diff, sandbox
 from airlock.core import db
-from airlock.intent import Cond, Intent, TableIntent
+from airlock.intent import Assign, Cond, Intent, TableIntent
 from airlock.merge import apply
 from airlock.schema_info import inspect
 
@@ -19,6 +19,12 @@ def _diff(sid, base, br):
     with db.tx() as conn:
         info = inspect(conn, sandbox.prod_schema(sid))
         return info, diff.compute(conn, info, base, br)
+
+
+def _base(sid, base):
+    with db.tx() as conn:
+        info = inspect(conn, sandbox.prod_schema(sid))
+        return diff.snapshot(conn, info, base)
 
 
 def _run(sid, br, text):
@@ -51,9 +57,9 @@ def test_intent_conformance_catches_widened_predicate(sid):
     _run(sid, br, "update orders set status = 'shipped' where status in ('paid', 'pending')")  # intended: paid only
     info, cs = _diff(sid, base, br)
     intent = Intent(summary="Mark paid orders as shipped", tables=[
-        TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=200,
+        TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=200, set=[Assign(col="status", to="shipped")],
                     where=[Cond(col="status", op="eq", value="paid")])])
-    v = checks.check(intent, cs, info)
+    v = checks.check(intent, cs, info, base=_base(sid, base))
     pred = next(c for c in v.checks if c.id == "predicate")
     assert not v.ok and not pred.ok and pred.rows
 
@@ -63,10 +69,54 @@ def test_correct_change_passes(sid):
     _run(sid, br, "update orders set status = 'shipped' where status = 'paid'")
     info, cs = _diff(sid, base, br)
     intent = Intent(summary="Mark paid orders as shipped", tables=[
-        TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=200,
+        TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=200, set=[Assign(col="status", to="shipped")],
                     where=[Cond(col="status", op="eq", value="paid")])])
-    v = checks.check(intent, cs, info)
+    v = checks.check(intent, cs, info, base=_base(sid, base))
     assert v.ok, [c for c in v.checks if not c.ok]
+
+
+def _ship_intent(**kw):
+    return Intent(summary="Mark paid orders as shipped", tables=[
+        TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=200, set=[Assign(col="status", to="shipped")],
+                    where=[Cond(col="status", op="eq", value="paid")], **kw)])
+
+
+def test_exact_scope_catches_rows_left_undone(sid):
+    base, br = _branch(sid)
+    _run(sid, br, "update orders set status = 'shipped' where status = 'paid' and placed_at < date '2026-03-01'")
+    info, cs = _diff(sid, base, br)
+    v = checks.check(_ship_intent(), cs, info, base=_base(sid, base))
+    c = next(c for c in v.checks if c.id == "scope.complete")
+    assert not v.ok and not c.ok and c.rows and c.rows[0]["op"] == "missing"
+    # Without exact scope the same change passes: the bound is only an upper bound.
+    assert checks.check(_ship_intent(exact=False), cs, info, base=_base(sid, base)).ok
+
+
+def test_exact_scope_fails_closed_without_base_rows(sid):
+    base, br = _branch(sid)
+    _run(sid, br, "update orders set status = 'shipped' where status = 'paid'")
+    info, cs = _diff(sid, base, br)
+    assert not checks.check(_ship_intent(), cs, info).ok
+
+
+def test_values_catch_a_wrong_new_value(sid):
+    base, br = _branch(sid)
+    _run(sid, br, "update orders set status = 'delivered' where status = 'paid'")
+    info, cs = _diff(sid, base, br)
+    v = checks.check(_ship_intent(), cs, info, base=_base(sid, base))
+    c = next(c for c in v.checks if c.id == "values")
+    assert not c.ok and "delivered" in c.detail
+
+
+def test_not_referenced_by_condition(sid):
+    base, br = _branch(sid)
+    _run(sid, br, "update orders set status = 'cancelled' where status = 'pending'")  # includes invoiced orders
+    info, cs = _diff(sid, base, br)
+    intent = Intent(summary="Cancel uninvoiced pending orders", tables=[
+        TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=200, set=[Assign(col="status", to="cancelled")],
+                    where=[Cond(col="status", op="eq", value="pending"), Cond(col="id", op="not_referenced_by", value="invoices.order_id")])])
+    v = checks.check(intent, cs, info, base=_base(sid, base))
+    assert not next(c for c in v.checks if c.id == "predicate").ok
 
 
 def test_undeclared_cascade_is_reported_as_indirect(sid):
@@ -81,7 +131,7 @@ def test_undeclared_cascade_is_reported_as_indirect(sid):
     info, cs = _diff(sid, base, br)
     intent = Intent(summary="Remove one customer", tables=[TableIntent(table="customers", operations=["delete"], max_rows=1,
                                                                      where=[Cond(col="id", op="eq", value=str(cid))])])
-    v = checks.check(intent, cs, info)
+    v = checks.check(intent, cs, info, base=_base(sid, base))
     t = next(c for c in v.checks if c.id == "scope.tables")
     assert not t.ok and "indirect" in t.detail
 
@@ -167,3 +217,49 @@ def test_postcondition_rolls_back_when_production_triggers_add_changes(sid):
     with db.tx() as conn:  # rolled back: no order shipped, no customer touched
         assert conn.execute(f"select count(*) c from s_{sid}.customers where segment = 'touched'").fetchone()["c"] == 0
         assert conn.execute(f"select count(*) c from s_{sid}.orders where status = 'paid'").fetchone()["c"] == len(cs.changes)
+
+
+@pytest.mark.parametrize("text", [
+    "with d as (delete from orders returning *) select count(*) from d",
+    "with u as (update orders set status = 'x' returning id) select * from u",
+    "select * into temp orders from orders",
+    "select * into orders_copy from orders",
+    "select setval('x', 1)",
+])
+def test_guard_refuses_hidden_writes_and_table_creation(text):
+    with pytest.raises(agent_sql.Rejected):
+        agent_sql.guard(text)
+
+
+def test_pool_connections_come_back_clean(sid):
+    with db.pool().connection() as conn:
+        conn.execute("create temp table leftover(x int)")
+        conn.commit()
+        pid = conn.info.backend_pid
+    with db.pool().connection() as conn:
+        if conn.info.backend_pid == pid:
+            assert conn.execute("select to_regclass('pg_temp.leftover') as t").fetchone()["t"] is None
+
+
+def test_merge_rechecks_the_approved_rule_against_current_production(sid):
+    from airlock import service
+    base, br = _branch(sid)
+    _run(sid, br, "update orders set status = 'shipped' where status = 'paid'")
+    info, cs = _diff(sid, base, br)
+    intent = _ship_intent()
+    assert checks.check(intent, cs, info, base=_base(sid, base)).ok
+    with db.tx() as conn:  # a new paid order lands in production while approval waits
+        conn.execute(f"update s_{sid}.orders set status = 'paid' where id = (select id from s_{sid}.orders where status = 'pending' "
+                     f"and not exists (select 1 from s_{sid}.invoices v where v.order_id = orders.id) limit 1)")
+    res = service.merge(sid, cs, intent)
+    assert not res.ok and any("approved rule" in c.reason for c in res.conflicts)
+
+
+def test_merge_turns_database_errors_into_conflicts(sid):
+    from airlock import service
+    from airlock.model import ChangeSet, RowChange
+    bogus = ChangeSet(changes=[RowChange(table="orders", op="insert", pk={"id": "00000000-0000-0000-0000-000000000001"},
+                                         new={"id": "00000000-0000-0000-0000-000000000001", "customer_id": "00000000-0000-0000-0000-000000000002",
+                                              "status": "paid", "total": "1.00", "placed_at": "2026-01-01T00:00:00"})])
+    res = service.merge(sid, bogus)
+    assert not res.ok and res.conflicts and "refused" in res.conflicts[0].reason

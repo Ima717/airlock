@@ -38,7 +38,11 @@ SYSTEM = f"""You are a careful data-operations agent. You work on an isolated br
 
 How to work:
 1. Explore with `query` (read-only SELECTs) until you know exactly which rows the task concerns.
-2. Call `declare_intent` once, before any write: for each table you will change, the operations, the columns an update may change, an upper bound on changed rows, and conditions every changed row satisfies. Prefer listing exact ids with the `in` operator when you have them.
+2. Call `declare_intent` once, before any write. For each table you will change:
+   - `operations`; for updates, `columns` and a `set` rule for each column: its new value (`to`), or a `map` from old value to new value, or `any` only when no rule fits (the approver sees that);
+   - `where`: conditions that select exactly the rows you will change. Prefer conditions a person can read (status = 'paid', placed_at < '2026-06-01'); use `in` with ids only when no column condition selects the rows. For conditions about another table use `referenced_by` / `not_referenced_by` with 'table.column' (e.g. id not_referenced_by invoices.order_id);
+   - keep `exact: true`: the checker then verifies you changed every row your conditions select, not only that you stayed inside them;
+   - `max_rows`: an upper bound on changed rows.
 3. Make the changes with `execute` (one INSERT/UPDATE/DELETE per call; unqualified table names).
 4. Call `finish` with a one-paragraph summary.
 
@@ -106,7 +110,14 @@ def run_live(sid: str, branch: str, task_id: str, trace: Trace, model: ToolModel
         res.steps += 1
         reservation = budget.reserve(_cost(getattr(model, "model", settings.model_primary), 6000, 1500))
         try:
-            content, tin, tout = _with_retry(lambda: model.step(system=SYSTEM, messages=messages, tools=TOOLS))
+            try:
+                content, tin, tout = _with_retry(lambda: model.step(system=SYSTEM, messages=messages, tools=TOOLS))
+            except Transient as e:
+                if not isinstance(model, AnthropicToolModel) or model.model == settings.model_fallback:
+                    raise
+                trace.emit("llm.fallback", {"from": model.model, "to": settings.model_fallback, "error": str(e)[:200]})
+                model = AnthropicToolModel(settings.model_fallback)
+                content, tin, tout = _with_retry(lambda: model.step(system=SYSTEM, messages=messages, tools=TOOLS))
         except Exception:
             budget.settle(reservation, 0.0)
             raise

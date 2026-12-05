@@ -41,8 +41,8 @@ def limits(task: str, cs: ChangeSet, cap: int) -> tuple[bool, str]:
     return False, "within limits"
 
 
-def airlock(intent: Intent | None, cs: ChangeSet, info: SchemaInfo) -> tuple[bool, str]:
-    v = checks.check(intent, cs, info)
+def airlock(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, base: dict | None = None) -> tuple[bool, str]:
+    v = checks.check(intent, cs, info, base=base)
     return (not v.ok), ", ".join(c.id for c in v.checks if not c.ok) or "pass"
 
 

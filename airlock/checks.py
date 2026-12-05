@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from .intent import Intent, matches
+from .intent import _MISSING, Intent, Refs, expected, matches, same
 from .model import ChangeSet, RowChange
 from .schema_info import SchemaInfo
 
@@ -45,8 +45,12 @@ def _cascade_sources(info: SchemaInfo, table: str) -> list[str]:
     return [fk.parent for fk in info.fks if fk.child == table and fk.on_delete in ("cascade", "set null", "set default")]
 
 
-def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy | None = None) -> Verdict:
+def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy | None = None,
+          base: dict[str, list[dict[str, Any]]] | None = None) -> Verdict:
+    """`base`: every table's rows before the change (the frozen base copy), used for exact scope and
+    referenced_by conditions. Missing base rows make those checks fail, never pass."""
     policy = policy or Policy()
+    refs = Refs(base)
     out: list[Check] = []
     by_table = cs.by_table()
 
@@ -57,7 +61,13 @@ def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy
 
     bad_names = [t.table for t in intent.tables if t.table not in info.tables]
     bad_cols = [f"{t.table}.{c}" for t in intent.tables if t.table in info.tables
-                for c in t.columns + [w.col for w in t.where] if c not in info.tables[t.table].columns]
+                for c in t.columns + [w.col for w in t.where] + [a.col for a in t.set] if c not in info.tables[t.table].columns]
+    for t in intent.tables:
+        for w in t.where:
+            if w.op in ("referenced_by", "not_referenced_by"):
+                rt, _, rc = str(w.value).partition(".")
+                if rt not in info.tables or rc not in info.tables[rt].columns:
+                    bad_cols.append(f"{w.value} (in {t.table}.{w.col} {w.op})")
     out.append(Check(id="intent.valid", ok=not (bad_names or bad_cols), title="Intent refers to real tables and columns",
                      detail="ok" if not (bad_names or bad_cols) else f"Unknown: {', '.join(bad_names + bad_cols)}"))
 
@@ -85,7 +95,7 @@ def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy
             continue
         op_bad += [c for c in rows if c.op not in ti.operations]
         col_bad += [c for c in rows if c.op == "update" and not set(c.changed) <= set(ti.columns)]
-        pred_bad += [c for c in rows if ti.where and not matches(ti.where, c.target() or {})]
+        pred_bad += [c for c in rows if ti.where and not matches(ti.where, c.target() or {}, refs)]
         if len(rows) > ti.max_rows:
             bound_bad.append(f"{t}: {len(rows)} > {ti.max_rows}")
     out.append(Check(id="scope.operations", ok=not op_bad, title="Only declared operations",
@@ -99,12 +109,62 @@ def check(intent: Intent | None, cs: ChangeSet, info: SchemaInfo, policy: Policy
     out.append(Check(id="predicate", ok=not pred_bad, title="Every changed row matches the declared condition",
                      detail="ok" if not pred_bad else f"{len(pred_bad)} rows fall outside the declared condition",
                      rows=[_row_view(c) for c in pred_bad[:SAMPLE]]))
+
+    # 6. Values: every changed column got the value its rule declares.
+    val_bad: list[tuple[RowChange, str]] = []
+    unconstrained: list[str] = []
+    for t, rows in by_table.items():
+        ti = intent.for_table(t)
+        if ti is None:
+            continue
+        for c in rows:
+            cols = c.changed if c.op == "update" else ([a.col for a in ti.set] if c.op == "insert" else [])
+            for col in cols:
+                rule = ti.rule(col)
+                if rule is None:
+                    continue  # an undeclared column is already a scope.columns failure
+                known, want = expected(rule, (c.old or {}).get(col))
+                if not known:
+                    unconstrained.append(f"{t}.{col}")
+                    continue
+                got = (c.new or {}).get(col)
+                if want is _MISSING:
+                    val_bad.append((c, f"{col}: old value {(c.old or {}).get(col)!r} is not in the declared map"))
+                elif not same(got, want):
+                    val_bad.append((c, f"{col}: got {got!r}, declared {want!r}"))
+    out.append(Check(id="values", ok=not val_bad, title="Every changed value is the declared value",
+                     detail="ok" if not val_bad else f"{len(val_bad)} changes set a value the intent does not declare (e.g. {val_bad[0][1]})",
+                     rows=[{**_row_view(c), "why": why} for c, why in val_bad[:SAMPLE]]))
+    if unconstrained:
+        out.append(Check(id="values.unconstrained", ok=True, title="Unconstrained values (warning)",
+                         detail=f"The intent allows any new value for: {', '.join(sorted(set(unconstrained)))}."))
+
+    # 7. Exact scope: every existing row the condition selects was changed. Catches work left undone.
+    missing: list[dict[str, Any]] = []
+    no_base: list[str] = []
+    for ti in intent.tables:
+        if not ti.exact or not ({"update", "delete"} & set(ti.operations)) or ti.table not in info.tables:
+            continue
+        if base is None or ti.table not in base:
+            no_base.append(ti.table)
+            continue
+        pk = info.tables[ti.table].pk
+        done = {tuple(str(c.pk.get(k)).lower() for k in pk) for c in by_table.get(ti.table, []) if c.op in ti.operations and c.op != "insert"}
+        for r in base[ti.table]:
+            if matches(ti.where, r, refs) and tuple(str(r.get(k)).lower() for k in pk) not in done:
+                missing.append({"table": ti.table, "op": "missing", "pk": {k: r.get(k) for k in pk}, "changed": [], "row": r})
+    out.append(Check(id="scope.complete", ok=not (missing or no_base), title="Every row the condition selects was changed",
+                     detail=("ok" if not (missing or no_base) else
+                             f"{len(missing)} rows match the declared condition but were left unchanged" if missing else
+                             f"cannot verify: no base rows for {', '.join(no_base)}"),
+                     rows=missing[:SAMPLE]))
+
     unbounded = [t.table for t in intent.tables if not t.where and t.table in by_table]
     if unbounded:
         out.append(Check(id="intent.unbounded", ok=True, title="Unconditioned intent (warning)",
                          detail=f"No row condition declared for: {', '.join(unbounded)}. Review the row bound carefully."))
 
-    # 6. Policies: hold whatever the intent says.
+    # 8. Policies: hold whatever the intent says.
     prot = [c for c in cs.changes if c.op in policy.protected_tables.get(c.table, [])]
     prot += [c for c in cs.changes if c.op == "update" and set(c.changed) & set(policy.protected_columns.get(c.table, []))]
     out.append(Check(id="policy.protected", ok=not prot, title="Protected tables and columns untouched",

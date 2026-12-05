@@ -13,10 +13,10 @@ def explain(intent: Intent | None, v: Verdict) -> dict:
         return {"headline": "Blocked: the agent changed data without saying what it meant to change.", "changed": changed,
                 "reasons": [], "recommendation": "Reject."}
     if v.ok:
-        return {"headline": "Every changed row matches what the agent declared, and no policy is touched.",
+        return {"headline": "Every changed row and value matches what the agent declared, no matching row was left out, and no policy is touched.",
                 "changed": changed, "reasons": [], "recommendation": "Safe to approve: the merge applies exactly this change set or nothing."}
     reasons = [f"{c.title}: {c.detail}" for c in failed]
-    return {"headline": f"Blocked: {len(failed)} check{'s' if len(failed) > 1 else ''} failed. The data changed in ways the declared intent does not cover.",
+    return {"headline": f"Blocked: {len(failed)} check{'s' if len(failed) > 1 else ''} failed. The data does not match what the agent declared.",
             "changed": changed, "reasons": reasons,
             "recommendation": "Reject. The agent receives these failures as typed feedback and can retry on a fresh branch."}
 

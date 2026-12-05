@@ -52,6 +52,8 @@ alter table airlock.tasks add column if not exists changes jsonb;
 alter table airlock.tasks add column if not exists error text;
 alter table airlock.tasks add column if not exists writes jsonb;
 alter table airlock.tasks add column if not exists source_run bigint;
+alter table airlock.tasks add column if not exists labels jsonb;
+alter table airlock.tasks add column if not exists approved_mode text;
 create table if not exists airlock.audit (
   id bigserial primary key,
   session_id text not null,

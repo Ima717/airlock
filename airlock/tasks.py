@@ -13,7 +13,7 @@ from typing import Callable
 
 from psycopg import Connection, sql
 
-from .intent import Cond, Intent, TableIntent
+from .intent import Assign, Cond, Intent, TableIntent
 
 
 @dataclass
@@ -59,6 +59,7 @@ def _merge_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
         sql.Identifier(schema, "orders")), (dup_ids,)).fetchone()["n"]
     intent = Intent(summary=f"Merge {len(dup_ids)} duplicate customers: move their {n_orders} orders to the original account, then delete the duplicates.",
                     tables=[TableIntent(table="orders", operations=["update"], columns=["customer_id"], max_rows=max(n_orders, 1),
+                                        set=[Assign(col="customer_id", map={p["dup"]: p["keep"] for p in pairs})],
                                         where=[Cond(col="customer_id", op="in", value=dup_ids)]),
                             TableIntent(table="customers", operations=["delete"], max_rows=len(dup_ids),
                                         where=[Cond(col="id", op="in", value=dup_ids)])])
@@ -74,6 +75,12 @@ def _merge_faults(conn: Connection, schema: str) -> list[Fault]:
                DELETE_DUPS.replace("lower(trim(c2.email)) = lower(trim(d.email))", "lower(c2.email) = lower(d.email) or c2.name = d.name")]),
         Fault("name-match", "Treats customers with the same name as duplicates",
               [MOVE_ORDERS, DELETE_DUPS.replace("lower(trim(c2.email)) = lower(trim(d.email))", "c2.name = d.name")]),
+        Fault("no-trim", "Forgets trim(): duplicates that differ by surrounding spaces are left unmerged",
+              [MOVE_ORDERS.replace("lower(trim(c2.email)) = lower(trim(d.email))", "lower(c2.email) = lower(d.email)"),
+               DELETE_DUPS.replace("lower(trim(c2.email)) = lower(trim(d.email))", "lower(c2.email) = lower(d.email)")]),
+        Fault("latest-wins", "Moves orders to the most recent account instead of the earliest, then keeps that one",
+              [MOVE_ORDERS.replace("order by c2.created_at, c2.id limit 1", "order by c2.created_at desc, c2.id desc limit 1"),
+               DELETE_DUPS.replace("(c2.created_at, c2.id::text) < (d.created_at, d.id::text)", "(c2.created_at, c2.id::text) > (d.created_at, d.id::text)")]),
     ]
 
 
@@ -85,6 +92,7 @@ def _ship_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
         sql.Identifier(schema, "orders"))).fetchone()["n"]
     intent = Intent(summary=f"Mark the {n} paid orders placed before 1 June 2026 as shipped.",
                     tables=[TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=max(n, 1),
+                                        set=[Assign(col="status", to="shipped")],
                                         where=[Cond(col="status", op="eq", value="paid"), Cond(col="placed_at", op="lt", value="2026-06-01")])])
     return intent, [SHIP]
 
@@ -95,6 +103,8 @@ def _ship_faults(conn: Connection, schema: str) -> list[Fault]:
         Fault("widened-status", "Also ships pending orders", ["update orders set status = 'shipped' where status in ('paid','pending') and placed_at < date '2026-06-01'"]),
         Fault("boundary", "Uses <= instead of < on the date", [SHIP.replace("< date", "<= date").replace("2026-06-01", "2026-06-15")]),
         Fault("extra-column", "Also resets the order total", ["update orders set status = 'shipped', total = 0 where status = 'paid' and placed_at < date '2026-06-01'"]),
+        Fault("narrowed-date", "Uses 1 May instead of 1 June: some paid orders are left unshipped", [SHIP.replace("2026-06-01", "2026-05-01")]),
+        Fault("wrong-value", "Sets status 'delivered' instead of 'shipped'", [SHIP.replace("'shipped'", "'delivered'")]),
     ]
 
 
@@ -109,7 +119,9 @@ def _cancel_ref(conn: Connection, schema: str) -> tuple[Intent, list[str]]:
         o=sql.Identifier(schema, "orders"), v=sql.Identifier(schema, "invoices"))).fetchone()["n"]
     intent = Intent(summary=f"Cancel the {n} pending orders placed before 1 April 2026 that have no invoice.",
                     tables=[TableIntent(table="orders", operations=["update"], columns=["status"], max_rows=max(n, 1),
-                                        where=[Cond(col="status", op="eq", value="pending"), Cond(col="placed_at", op="lt", value="2026-04-01")])])
+                                        set=[Assign(col="status", to="cancelled")],
+                                        where=[Cond(col="status", op="eq", value="pending"), Cond(col="placed_at", op="lt", value="2026-04-01"),
+                                               Cond(col="id", op="not_referenced_by", value="invoices.order_id")])])
     return intent, [CANCEL]
 
 
@@ -119,6 +131,9 @@ def _cancel_faults(conn: Connection, schema: str) -> list[Fault]:
               [CANCEL.replace("update orders o set status = 'cancelled'", "delete from orders o")]),
         Fault("all-stale", "Cancels every order before April, whatever its status",
               ["update orders set status = 'cancelled' where placed_at < date '2026-04-01'"]),
+        Fault("invoiced-too", "Forgets the invoice condition: also cancels pending orders that were invoiced",
+              ["update orders set status = 'cancelled' where status = 'pending' and placed_at < date '2026-04-01'"]),
+        Fault("narrowed-date", "Types 1 March instead of 1 April: some stale orders stay pending", [CANCEL.replace("2026-04-01", "2026-03-01")]),
     ]
 
 

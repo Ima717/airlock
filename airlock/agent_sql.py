@@ -20,7 +20,8 @@ from .model import jsonable
 ALLOWED = (exp.Select, exp.Insert, exp.Update, exp.Delete, exp.Union)
 DENY_FUNCS = {"set_config", "current_setting", "dblink", "dblink_exec", "lo_import", "lo_export", "pg_read_file",
               "pg_read_binary_file", "pg_ls_dir", "pg_sleep", "pg_terminate_backend", "pg_cancel_backend",
-              "query_to_xml", "pg_stat_file", "txid_current", "set_role"}
+              "query_to_xml", "pg_stat_file", "txid_current", "set_role", "setval", "nextval"}
+DML = (exp.Insert, exp.Update, exp.Delete, exp.Merge)
 MAX_ROWS = 50
 
 
@@ -48,6 +49,11 @@ def guard(text: str) -> str:
             raise Rejected(f"function {name} is not allowed")
     for node in s.find_all(exp.Command, exp.Set):
         raise Rejected(f"{node.key.upper()} is not allowed")
+    if any(True for _ in s.find_all(exp.Into)):
+        raise Rejected("SELECT ... INTO is not allowed; it creates tables")
+    nested = [n for n in s.find_all(*DML) if n is not s]
+    if nested:
+        raise Rejected("data-modifying statements inside WITH or subqueries are not allowed; send one INSERT, UPDATE or DELETE per call")
     return "select" if isinstance(s, (exp.Select, exp.Union)) else s.key
 
 
@@ -80,7 +86,8 @@ def run(conn: Connection, sid: str, branch_schema: str, text: str, timeout_ms: i
     """Execute one guarded statement on the branch, inside a savepoint. Returns rows (for SELECT) and rowcount."""
     kind = guard(text)
     with conn.transaction():
-        conn.execute(sql.SQL("set local search_path = {}").format(sql.Identifier(branch_schema)))
+        # pg_temp listed last so a temporary table can never shadow a branch table.
+        conn.execute(sql.SQL("set local search_path = {}, pg_temp").format(sql.Identifier(branch_schema)))
         conn.execute(sql.SQL("set local statement_timeout = {}").format(sql.Literal(timeout_ms)))
         conn.execute(sql.SQL("set local role {}").format(sql.Identifier(role_name(sid))))
         cur = conn.execute(text)

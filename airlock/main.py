@@ -18,7 +18,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from . import agent, agent_sql, explain, sandbox, service
+from . import agent, agent_sql, explain, labels, sandbox, service
 from .core import budget, db
 from .core.config import settings
 from .core.traces import Trace, read
@@ -121,6 +121,9 @@ class RunIn(BaseModel):
 
 class ApproveIn(BaseModel):
     digest: str
+    # "rule": if production changed, replay the agent's statements and merge without asking again when the new
+    # change still passes every check against the intent approved here. "rows": merge exactly this change set or nothing.
+    mode: Literal["rule", "rows"] = "rule"
 
 
 def digest(changes: dict | None) -> str:
@@ -142,14 +145,15 @@ def _execute(run_id: int, sid: str, body: RunIn, trace_id: uuid.UUID, feedback: 
             res = agent.run_fault(sid, br, body.task, body.fault or "", trace)
         else:
             res = agent.run_reference(sid, br, body.task, trace)
-        cs, verdict = service.evaluate(sid, base, br, res.intent)
+        cs, verdict, base_rows = service.evaluate_full(sid, base, br, res.intent)
         trace.emit("checked", {"ok": verdict.ok, "total": verdict.total})
         exp = explain.explain(res.intent, verdict)
         with db.tx() as conn:
-            conn.execute("""update airlock.tasks set status=%s, intent=%s, verdict=%s, explanation=%s, changes=%s, error=%s, writes=%s
-                            where id=%s""",
+            conn.execute("""update airlock.tasks set status=%s, intent=%s, verdict=%s, explanation=%s, changes=%s, error=%s, writes=%s,
+                            labels=%s where id=%s""",
                          ("checked", Jsonb(res.intent.model_dump()) if res.intent else None, Jsonb(verdict.model_dump()),
-                          Jsonb(exp), Jsonb(cs.model_dump()), res.error, Jsonb(res.writes), run_id))
+                          Jsonb(exp), Jsonb(cs.model_dump()), res.error, Jsonb(res.writes),
+                          Jsonb(labels.for_intent(res.intent, base_rows)), run_id))
             conn.execute("insert into airlock.audit(session_id, task_id, event, payload) values (%s,%s,'checked',%s)",
                          (sid, run_id, Jsonb({"ok": verdict.ok, "total": verdict.total, "agent": body.agent})))
     except budget.BudgetExhausted:
@@ -214,7 +218,8 @@ def get_run(run_id: int, request: Request, response: Response) -> dict:
     return {"id": row["id"], "task": row["task"], "agent": row["agent"], "fault": row["fault"], "status": row["status"],
             "digest": digest(row["changes"]), "source_run": row["source_run"],
             "error": row["error"], "intent": row["intent"], "verdict": row["verdict"], "explanation": row["explanation"],
-            "merge": row["merge"], "events": events, "changes": changes[:300], "changes_total": len(changes)}
+            "merge": row["merge"], "labels": row.get("labels") or {}, "events": events, "changes": changes[:300],
+            "changes_total": len(changes)}
 
 
 @app.post("/api/runs/{run_id}/approve")
@@ -231,14 +236,59 @@ def approve(run_id: int, body: ApproveIn, request: Request, response: Response) 
             raise HTTPException(409, "blocked runs cannot be merged")
         if body.digest != digest(row["changes"]):
             raise HTTPException(409, "the change set differs from the one you reviewed")
+        try:
+            intent = Intent.model_validate(row["intent"])
+        except ValueError:
+            raise HTTPException(409, "this run was checked by an older version of Airlock; run it again")
         conn.execute("update airlock.tasks set status='merging' where id=%s", (run_id,))
-    result = service.merge(sid, ChangeSet.model_validate(row["changes"]))
+    try:
+        result = service.merge(sid, ChangeSet.model_validate(row["changes"]), intent)
+        record = result.model_dump()
+        status = "merged" if result.ok else "conflict"
+        if not result.ok and body.mode == "rule" and row["writes"]:
+            record["replay"] = _replay_under_rule(sid, row, intent, result)
+            if record["replay"].get("merged"):
+                status = "merged"
+    except Exception as e:  # never leave a run stuck in "merging"
+        log.exception("merge %s", run_id)
+        record, status = {"ok": False, "conflicts": [{"table": "*", "pk": {}, "reason": f"merge failed: {type(e).__name__}"}],
+                          "postcondition": "not run", "applied": {}}, "conflict"
     with db.tx() as conn:
-        conn.execute("update airlock.tasks set status=%s, merge=%s where id=%s",
-                     ("merged" if result.ok else "conflict", Jsonb(result.model_dump()), run_id))
-        conn.execute("insert into airlock.audit(session_id, task_id, event, payload) values (%s,%s,'merge',%s)", (sid, run_id, Jsonb(result.model_dump())))
+        conn.execute("update airlock.tasks set status=%s, merge=%s, approved_mode=%s where id=%s",
+                     (status, Jsonb(record), body.mode, run_id))
+        conn.execute("insert into airlock.audit(session_id, task_id, event, payload) values (%s,%s,'merge',%s)",
+                     (sid, run_id, Jsonb({**record, "mode": body.mode})))
         sandbox.drop_task(conn, sid, run_id)
-    return result.model_dump()
+    return record
+
+
+def _replay_under_rule(sid: str, row: dict, intent: Intent, first: service.MergeResult) -> dict:
+    """Production moved while approval waited. Replay the agent's statements on current production; if the new change
+    passes every check against the intent the human approved (including its row bound), merge it without asking again.
+    Otherwise stop and show the new change for review."""
+    trace_id = uuid.uuid4()
+    with db.tx() as conn:
+        new_id = conn.execute("""insert into airlock.tasks(session_id, task, agent, status, fault, trace_id, source_run)
+                                 values (%s,%s,'replay','running',%s,%s,%s) returning id""",
+                              (sid, row["task"], row["fault"], trace_id, row["id"])).fetchone()["id"]
+    _execute(new_id, sid, RunIn(task=row["task"], agent="reference"), trace_id, None,
+             {"intent": row["intent"], "writes": row["writes"], "source": row["id"]})
+    with db.tx() as conn:
+        new = conn.execute("select * from airlock.tasks where id=%s", (new_id,)).fetchone()
+    out = {"run": new_id, "first_conflicts": [c.model_dump() for c in first.conflicts[:10]], "merged": False,
+           "rows_before": len((row["changes"] or {}).get("changes", [])), "rows_after": len((new["changes"] or {}).get("changes", []))}
+    if new["status"] != "checked" or not (new["verdict"] or {}).get("ok"):
+        out["reason"] = "the replayed change does not fit the approved intent; review it"
+        return out
+    second = service.merge(sid, ChangeSet.model_validate(new["changes"]), intent)
+    with db.tx() as conn:
+        conn.execute("update airlock.tasks set status=%s, merge=%s, approved_mode='rule' where id=%s",
+                     ("merged" if second.ok else "conflict", Jsonb(second.model_dump()), new_id))
+        sandbox.drop_task(conn, sid, new_id)
+    out.update(merged=second.ok, merge=second.model_dump())
+    if not second.ok:
+        out["reason"] = "production changed again during the replay; review it"
+    return out
 
 
 @app.post("/api/runs/{run_id}/rebase")

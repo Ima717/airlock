@@ -6,7 +6,7 @@ import psycopg
 from . import agent_sql, checks, diff, sandbox
 from .core import db
 from .intent import Intent
-from .merge import MergeResult, apply
+from .merge import Conflict, MergeResult, apply
 from .model import ChangeSet
 from .schema_info import inspect
 
@@ -25,23 +25,35 @@ def run_sql(sid: str, branch_schema: str, text: str) -> dict:
 
 
 def evaluate(sid: str, base: str, branch_schema: str, intent: Intent | None) -> tuple[ChangeSet, checks.Verdict]:
+    cs, v, _ = evaluate_full(sid, base, branch_schema, intent)
+    return cs, v
+
+
+def evaluate_full(sid: str, base: str, branch_schema: str, intent: Intent | None):
+    """Diff, the base rows (for exact scope and cross-table conditions), and the verdict."""
     with db.tx() as conn:
         info = inspect(conn, sandbox.prod_schema(sid))
         cs = diff.compute(conn, info, base, branch_schema)
-    return cs, checks.check(intent, cs, info)
+        rows = diff.snapshot(conn, info, base)
+    return cs, checks.check(intent, cs, info, base=rows), rows
 
 
-def merge(sid: str, cs: ChangeSet) -> MergeResult:
-    """All or nothing: any conflict or a failed post-condition rolls the whole transaction back."""
+def merge(sid: str, cs: ChangeSet, intent: Intent | None = None) -> MergeResult:
+    """All or nothing: any conflict, a failed post-condition or a database error rolls the whole transaction back."""
     result: MergeResult | None = None
     with db.pool().connection() as conn:
         try:
             with conn.transaction():
                 info = inspect(conn, sandbox.prod_schema(sid))
-                result = apply(conn, info, sandbox.prod_schema(sid), cs)
+                result = apply(conn, info, sandbox.prod_schema(sid), cs, intent)
                 if not result.ok:
                     raise psycopg.Rollback()
         except psycopg.errors.LockNotAvailable:
-            return MergeResult(ok=False, postcondition="not run", conflicts=[])
+            return MergeResult(ok=False, postcondition="not run",
+                               conflicts=[Conflict(table="*", pk={}, reason="production is busy (lock timeout); nothing was applied")])
+        except psycopg.Error as e:
+            msg = (getattr(e, "diag", None) and e.diag.message_primary) or type(e).__name__
+            return MergeResult(ok=False, postcondition="not run",
+                               conflicts=[Conflict(table="*", pk={}, reason=f"the database refused the merge ({msg}); nothing was applied")])
     assert result is not None
     return result
