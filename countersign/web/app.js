@@ -169,13 +169,13 @@ function renderMerge(r) {
   const firstWhy = (x) => (x.first_conflicts || []).slice(0, 2).map((c) => `${esc(c.table)} ${esc(String(Object.values(c.pk)[0] || "").slice(0, 8))}: ${esc(c.reason)}`).join("; ");
   if (r.status === "merged" && m && m.replay && m.replay.merged) {
     $("#merge").innerHTML = `<div class="box ok"><strong>Merged after a replay, without asking again.</strong>
-      <p>Production changed while you were deciding (${firstWhy(m.replay)}). You approved the rule, so Countersign replayed the agent's statements on current production. The new change has ${m.replay.rows_after} row changes (you reviewed ${m.replay.rows_before}) and passed every check against the intent you approved. Post-check: ${esc(m.replay.merge.postcondition)}. ${esc(applied(m.replay.merge))}</p>
+      <p>Production changed while you were deciding (${firstWhy(m.replay)}). You countersigned the rule, so Countersign replayed the agent's statements on current production. The new change has ${m.replay.rows_after} row changes (you reviewed ${m.replay.rows_before}) and passed every check against the rule you countersigned. Post-check: ${esc(m.replay.merge.postcondition)}. ${esc(applied(m.replay.merge))}</p>
       <button type="button" class="ghost small" id="show-replay">Show the replayed change</button></div>`;
     $("#show-replay").addEventListener("click", () => follow(m.replay.run));
   } else if (r.status === "merged" && m) {
     $("#merge").innerHTML = `<div class="box ok"><strong>Merged.</strong> Production changed exactly as approved (post-check: ${esc(m.postcondition)}). ${esc(applied(m))}</div>`;
   } else if (r.status === "conflict" && m && m.replay) {
-    $("#merge").innerHTML = `<div class="box bad"><strong>Production changed, and the replayed change no longer fits the rule you approved. Nothing was applied.</strong>
+    $("#merge").innerHTML = `<div class="box bad"><strong>Production changed, and the replayed change no longer fits the rule you countersigned. Nothing was applied.</strong>
       <p>First conflict: ${firstWhy(m.replay)}. Countersign replayed the agent's statements on current production: ${m.replay.rows_after} row changes (you reviewed ${m.replay.rows_before}). It needs your decision.</p>
       <button type="button" id="show-replay">Review the replayed change</button></div>`;
     $("#show-replay").addEventListener("click", () => follow(m.replay.run));
@@ -235,7 +235,7 @@ async function retry() { const r = state.run; if (!r) return; start({ task: r.ta
 async function rebase() { const r = state.run; if (!r) return; try { const { run } = await api(`/api/runs/${r.id}/rebase`, { method: "POST" }); follow(run); } catch (e) { toast(e.message); } }
 async function editProd(kind) {
   const r = state.run; if (!r) return;
-  try { const out = await api(`/api/runs/${r.id}/edit-production`, { method: "POST", body: JSON.stringify({ kind }) }); toast(`Production changed: ${out.edited.change}. Now try to approve.`); }
+  try { const out = await api(`/api/runs/${r.id}/edit-production`, { method: "POST", body: JSON.stringify({ kind }) }); toast(`Production changed: ${out.edited.change}. Now try to countersign.`); }
   catch (e) { toast(e.message); }
 }
 async function refreshCounts() { const me = await api("/api/me"); $("#counts").textContent = `${me.counts.customers} customers, ${me.counts.orders} orders, ${me.counts.order_items} order items, ${me.counts.invoices} invoices`; }
