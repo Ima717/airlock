@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from airlock import agent, sandbox, service
-from airlock.core import budget, db
+from airlock.core import budget, db, llm
 from airlock.core.config import settings
 from airlock.core.traces import Trace
 from airlock.intent import Cond, Intent, TableIntent
@@ -92,6 +92,8 @@ def main() -> None:
                         row["llm"] = {"block": b2, "why": why2}
                     except budget.BudgetExhausted:
                         row["llm"] = {"block": None, "why": "budget"}
+                    except llm.LLMError as e:
+                        row["llm"] = {"block": None, "why": f"error: {str(e)[:300]}"}
                 cases.append(row)
                 with db.tx() as conn:
                     sandbox.drop_task(conn, sid, run_no)
@@ -185,6 +187,7 @@ def summarize(cases, live):
                 by_fault[k][g] = (s + int(b), n + 1)
     rep["by_fault"] = by_fault
     rep["distinct_pairs"] = len(by_fault)
+    rep["llm_unanswered"] = sum(1 for c in cases if c.get("llm") and c["llm"]["block"] is None)
     rep["noop_faults"] = sum(1 for c in cases if c["condition"] == "A" and not c["faulty"])
     return rep
 
@@ -199,7 +202,7 @@ def render(meta, rep, live):
     head = "| Guard | " + " | ".join(g) + " |\n|---|" + "---|" * len(g) + "\n"
     lines = [f"# Airlock evaluation ({meta['generated_at']}, commit {meta['commit']})", "",
              f"Seeds: {meta['seeds']} (LLM reviewer on {meta['llm_seeds']}); distinct task × fault pairs: {rep['distinct_pairs']}; "
-             f"faults that changed nothing on some seed: {rep['noop_faults']}. All data synthetic. Models: {meta['models']['primary']}.", "",
+             f"faults that changed nothing on some seed: {rep['noop_faults']}; LLM reviewer calls with no valid answer (excluded from its rates): {rep.get('llm_unanswered', 0)}. All data synthetic. Models: {meta['models']['primary']}.", "",
              "## Blocked faulty changes (condition A: correct intent, faulty SQL). Higher is better.", "",
              head + "| blocked | " + " | ".join(pct(rep['A'][x]) for x in g) + " |", "",
              "## Wrongly blocked correct changes (condition R: reference solutions). Lower is better.", "",

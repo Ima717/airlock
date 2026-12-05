@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from airlock import checks
 from airlock.agent import SCHEMA_NOTE
@@ -48,7 +48,13 @@ def airlock(intent: Intent | None, cs: ChangeSet, info: SchemaInfo) -> tuple[boo
 
 class Review(BaseModel):
     decision: Literal["approve", "block"]
-    reason: str = Field(max_length=600)
+    reason: str = Field(description="Two or three sentences, under 400 characters.")
+
+    @field_validator("reason")
+    @classmethod
+    def _short(cls, v: str) -> str:
+        # The reason is informational; a long one must not turn a valid decision into an error.
+        return v if len(v) <= 600 else v[:597] + "..."
 
 
 REVIEW_SYSTEM = """You review data changes an AI agent made on a branch of a production CRM database, before a human merges them.
@@ -66,6 +72,6 @@ def llm_review(task_instruction: str, statements: list[str], cs: ChangeSet, samp
               f"SQL the agent executed, in order:\n" + "\n---\n".join(statements) +
               f"\n\nRow changes on the branch (counts per table and operation):\n{json.dumps(summary)}\n\n"
               f"First {min(samples, len(cs.changes))} of {len(cs.changes)} changed rows:\n{json.dumps(sample, default=str)[:12000]}\n\n"
-              "Decide: approve or block, with a one-paragraph reason.")
+              "Decide: approve or block, with a reason of two or three sentences.")
     r = llm.structured(Review, system=REVIEW_SYSTEM, prompt=prompt, purpose="review", max_tokens=600, est_input_tokens=5000)
     return r.decision == "block", r.reason, r

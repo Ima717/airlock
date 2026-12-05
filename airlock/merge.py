@@ -71,8 +71,8 @@ def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet) -> Merge
 
     for c in cs.changes:
         cur = _current(conn, prod, c)
-        if c.op == "insert" and cur is not None and cur != c.new:
-            conflicts.append(Conflict(table=c.table, pk=c.pk, reason="a different row with this key now exists in production"))
+        if c.op == "insert" and cur is not None:
+            conflicts.append(Conflict(table=c.table, pk=c.pk, reason="a row with this key now exists in production"))
         elif c.op in ("update", "delete"):
             if cur is None:
                 conflicts.append(Conflict(table=c.table, pk=c.pk, reason="deleted in production since the branch was taken"))

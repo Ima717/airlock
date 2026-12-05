@@ -34,6 +34,12 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Run the evaluation
         run: python -m eval.run_eval --seeds "${{ inputs.seeds }}" --llm --llm-seeds "${{ inputs.llm_seeds }}" --live "${{ inputs.live }}" --out eval/results
+      - name: Keep the raw results as a run artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results-${{ github.run_id }}
+          path: eval/results
       - name: Commit results
         run: |
           git config user.name "airlock-eval[bot]"
@@ -41,4 +47,5 @@ jobs:
           echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> eval/results/LATEST.md
           git add eval/results
           git commit -m "Evaluation results from run ${{ github.run_id }}" || echo "nothing to commit"
-          git push
+          for i in 1 2 3; do git pull --rebase origin "${GITHUB_REF_NAME}" && git push && exit 0; sleep 5; done
+          exit 1
