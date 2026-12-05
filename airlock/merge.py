@@ -4,7 +4,10 @@ Three-way check per row: production must still equal the base the agent
 branched from, otherwise the row is a conflict and nothing is applied.
 Before deleting a parent, cascade targets in production that the change set
 does not account for (rows added since branching) are reported as conflicts
-instead of being deleted silently.
+instead of being deleted silently. Finally, a post-condition: production is
+snapshotted inside the merge transaction, and after applying, the real
+before/after diff must equal the approved change set exactly (cascades,
+defaults and triggers included), or the whole merge is rolled back.
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from typing import Any
 from psycopg import Connection, sql
 from pydantic import BaseModel
 
+from . import diff as diffmod
 from .model import ChangeSet, RowChange, jsonable
 from .schema_info import SchemaInfo
 
@@ -27,6 +31,7 @@ class MergeResult(BaseModel):
     ok: bool
     applied: dict[str, dict[str, int]] = {}
     conflicts: list[Conflict] = []
+    postcondition: str = "not run"
 
 
 def _where(pk: dict[str, Any]) -> tuple[sql.Composable, list[Any]]:
@@ -40,7 +45,7 @@ def _current(conn: Connection, schema: str, c: RowChange) -> dict[str, Any] | No
     return jsonable(dict(row)) if row else None
 
 
-def _orphaned_cascades(conn: Connection, info: SchemaInfo, prod: str, c: RowChange, deleting: set[tuple[str, tuple]]) -> list[Conflict]:
+def _orphaned_cascades(conn: Connection, info: SchemaInfo, prod: str, c: RowChange, accounted: set[tuple[str, tuple]]) -> list[Conflict]:
     out = []
     for fk in info.fks:
         if fk.parent != c.table or fk.on_delete != "cascade":
@@ -52,17 +57,17 @@ def _orphaned_cascades(conn: Connection, info: SchemaInfo, prod: str, c: RowChan
             sql.SQL(", ").join(map(sql.Identifier, child_pk)), sql.Identifier(prod, fk.child), cond), vals).fetchall()
         for r in rows:
             key = tuple(jsonable(r[k]) for k in child_pk)
-            if (fk.child, key) not in deleting:
+            if (fk.child, key) not in accounted:
                 out.append(Conflict(table=fk.child, pk=dict(zip(child_pk, key)),
                                     reason=f"exists in production but not in the change set; deleting {c.table} would cascade to it"))
     return out
 
 
 def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet) -> MergeResult:
-    """Run inside the caller's transaction; raises nothing on conflicts, returns them, and the caller rolls back."""
+    """Run inside the caller's transaction. Returns conflicts instead of raising; on ok=False the caller must roll back."""
     conn.execute("set local lock_timeout = '3s'")
     conflicts: list[Conflict] = []
-    deleting = {(c.table, tuple(c.pk.values())) for c in cs.changes if c.op == "delete"}
+    accounted = {(c.table, tuple(c.pk.values())) for c in cs.changes}  # rows the change set itself moves or deletes
 
     for c in cs.changes:
         cur = _current(conn, prod, c)
@@ -75,9 +80,15 @@ def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet) -> Merge
                 diff = [k for k in cur if cur.get(k) != (c.old or {}).get(k)]
                 conflicts.append(Conflict(table=c.table, pk=c.pk, reason=f"changed in production since the branch was taken ({', '.join(diff)})"))
         if c.op == "delete":
-            conflicts += _orphaned_cascades(conn, info, prod, c, deleting)
+            conflicts += _orphaned_cascades(conn, info, prod, c, accounted)
     if conflicts:
         return MergeResult(ok=False, conflicts=conflicts)
+
+    snap = f"{prod}_premerge"
+    conn.execute(sql.SQL("drop schema if exists {} cascade").format(sql.Identifier(snap)))
+    conn.execute(sql.SQL("create schema {}").format(sql.Identifier(snap)))
+    for t in info.tables:
+        conn.execute(sql.SQL("create table {} as select * from {}").format(sql.Identifier(snap, t), sql.Identifier(prod, t)))
 
     applied: dict[str, dict[str, int]] = {}
     bump = lambda t, op: applied.setdefault(t, {"insert": 0, "update": 0, "delete": 0}).__setitem__(op, applied[t][op] + 1)  # noqa: E731
@@ -88,7 +99,7 @@ def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet) -> Merge
 
     for c in inserts:
         cols = list(c.new or {})
-        conn.execute(sql.SQL("insert into {} ({}) values ({}) on conflict do nothing").format(
+        conn.execute(sql.SQL("insert into {} ({}) values ({})").format(
             sql.Identifier(prod, c.table), sql.SQL(", ").join(map(sql.Identifier, cols)),
             sql.SQL(", ").join(sql.Placeholder() * len(cols))), [(c.new or {})[k] for k in cols])
         bump(c.table, "insert")
@@ -102,4 +113,15 @@ def apply(conn: Connection, info: SchemaInfo, prod: str, cs: ChangeSet) -> Merge
         w, params = _where(c.pk)
         conn.execute(sql.SQL("delete from {} where {}").format(sql.Identifier(prod, c.table), w), params)
         bump(c.table, "delete")
-    return MergeResult(ok=True, applied=applied)
+
+    # Post-condition: what actually changed in production must be exactly what was approved.
+    actual = diffmod.compute(conn, info, snap, prod)
+    conn.execute(sql.SQL("drop schema {} cascade").format(sql.Identifier(snap)))
+    key = lambda c: (c.table, c.op, tuple(sorted(c.pk.items())), tuple(sorted((c.new or {}).items())))  # noqa: E731
+    want, got = sorted(map(key, cs.changes)), sorted(map(key, actual.changes))
+    if want != got:
+        extra = [c for c in actual.changes if key(c) not in set(want)]
+        return MergeResult(ok=False, postcondition="failed", conflicts=[
+            Conflict(table=c.table, pk=c.pk, reason=f"merge would also {c.op} this row (not in the approved change set)") for c in extra[:20]]
+            or [Conflict(table="*", pk={}, reason="production result differs from the approved change set")])
+    return MergeResult(ok=True, applied=applied, postcondition="exact")

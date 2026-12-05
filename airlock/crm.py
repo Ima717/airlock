@@ -2,8 +2,8 @@
 
 Everything here is synthetic and labelled as such in the UI. UUID keys come
 from uuid5 so every sandbox starts identical, which makes runs comparable.
-Foreign keys are chosen to exercise the hard cases: orders cascade from
-customers, order_items cascade from orders, invoices RESTRICT deletes.
+Foreign keys are chosen to exercise the hard cases: orders, order_items and
+invoices all cascade, so one careless customer delete silently removes a ledger.
 """
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ create table {s}.order_items (
 );
 create table {s}.invoices (
   id uuid primary key,
-  order_id uuid not null references {s}.orders(id) on delete restrict,
+  order_id uuid not null references {s}.orders(id) on delete cascade,
   number text not null unique,
   amount numeric(12,2) not null,
   issued_at date not null

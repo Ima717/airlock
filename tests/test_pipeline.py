@@ -151,3 +151,19 @@ def test_agent_role_cannot_see_production_even_past_the_guard(sid):
             with conn.transaction():
                 conn.execute(f"set local role {agent_sql.role_name(sid)}")
                 conn.execute(f"select count(*) from s_{sid}.customers")
+
+
+def test_postcondition_rolls_back_when_production_triggers_add_changes(sid):
+    from airlock import service
+    base, br = _branch(sid)
+    _run(sid, br, "update orders set status = 'shipped' where status = 'paid'")
+    info, cs = _diff(sid, base, br)
+    with db.tx() as conn:  # a production-only trigger the branch never had
+        conn.execute(f"""create function s_{sid}.touch() returns trigger language plpgsql as $$
+                         begin update s_{sid}.customers set segment = 'touched' where id = new.customer_id; return new; end $$""")
+        conn.execute(f"create trigger t after update on s_{sid}.orders for each row execute function s_{sid}.touch()")
+    res = service.merge(sid, cs)
+    assert not res.ok and res.postcondition == "failed"
+    with db.tx() as conn:  # rolled back: no order shipped, no customer touched
+        assert conn.execute(f"select count(*) c from s_{sid}.customers where segment = 'touched'").fetchone()["c"] == 0
+        assert conn.execute(f"select count(*) c from s_{sid}.orders where status = 'paid'").fetchone()["c"] == len(cs.changes)
