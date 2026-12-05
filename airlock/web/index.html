@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Airlock</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;color:#1a1a1a}code{background:#f2f2f2;padding:.1rem .3rem}</style>
+</head><body>
+<h1>Airlock</h1>
+<p>Reviewable, mergeable data changes for AI agents. The demo is being built during the Zyrelyx Global AI Hackathon (1–7 Dec 2026).</p>
+<p>Service health: <code id="h">checking…</code></p>
+<script>fetch('/healthz').then(r=>r.json()).then(j=>document.getElementById('h').textContent=JSON.stringify(j)).catch(()=>document.getElementById('h').textContent='unreachable')</script>
+</body></html>

@@ -1,0 +1,6 @@
+fastapi==0.124.*
+uvicorn[standard]==0.38.*
+pydantic==2.*
+psycopg[binary]==3.2.*
+psycopg-pool==3.2.*
+anthropic>=0.75
