@@ -99,9 +99,28 @@ def healthz() -> JSONResponse:
         return JSONResponse({"ok": False, "db": "down", "error": type(e).__name__}, status_code=503)
 
 
+_PAGE: str | None = None
+
+
+def _page() -> str:
+    """index.html with every stylesheet and script URL tagged with a hash of the site's files, so a
+    phone that cached an earlier version fetches the new one after each deploy."""
+    global _PAGE
+    if _PAGE is None:
+        h = hashlib.sha256()
+        for f in sorted(WEB.rglob("*")):
+            if f.is_file():
+                h.update(str(f.relative_to(WEB)).encode())
+                h.update(f.read_bytes())
+        v = h.hexdigest()[:10]
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        _PAGE = html.replace('.css"', f'.css?v={v}"').replace('.js"', f'.js?v={v}"')
+    return _PAGE
+
+
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(WEB / "index.html")
+def index() -> Response:
+    return Response(_page(), media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/me")

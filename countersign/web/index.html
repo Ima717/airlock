@@ -27,7 +27,20 @@
     <a href="#yours">Your database</a>
     <a class="gh" href="https://github.com/Ima717/countersign" target="_blank" rel="noopener">GitHub</a>
   </nav>
+  <button class="burger" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="menu"><span></span><span></span></button>
 </header>
+
+<div class="menu" id="menu" aria-hidden="true" inert>
+  <nav class="menu-links" aria-label="Menu">
+    <a href="#proof" style="--i:0">Evaluation</a>
+    <a href="#how" style="--i:1">How it works</a>
+    <a href="#demo" style="--i:2">Demo</a>
+    <a href="#yours" style="--i:3">Your database</a>
+    <a href="https://github.com/Ima717/countersign" target="_blank" rel="noopener" style="--i:4">GitHub</a>
+  </nav>
+  <a class="btn primary menu-cta" href="#demo" style="--i:5"><span>Run it on a live CRM</span></a>
+  <p class="menu-note" style="--i:6">Synthetic data, a private copy for every visitor.</p>
+</div>
 
 <section class="hero" id="top">
   <canvas class="field" id="field" aria-hidden="true"></canvas>
